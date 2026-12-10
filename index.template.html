@@ -1,0 +1,916 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Message Board</title>
+<style>
+  :root {
+    --bg:#f6f6f4; --card:#fff; --text:#1d1d1f; --muted:#6e6e73; --accent:#2f6fed; --accent-text:#fff;
+    --border:#e2e2e0; --danger:#d93025; --header:#ffffffcc; --side:#ececea; --hover:#e0e0dd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#141414; --card:#1f1f1f; --text:#f2f2f2; --muted:#9a9a9a; --accent:#4f7fff; --accent-text:#fff;
+      --border:#333; --danger:#ff6b5e; --header:#1b1b1bcc; --side:#1a1a1a; --hover:#2a2a2a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  button { font:inherit; cursor:pointer; color:inherit; }
+
+  /* ---------- Chat app (sender) ---------- */
+  #app { display:flex; height:100vh; height:100dvh; }
+  #app[hidden] { display:none; }
+  #sidebar { width:270px; flex:none; display:flex; flex-direction:column; background:var(--side); border-right:1px solid var(--border); }
+  .side-top { display:flex; gap:6px; padding:12px; }
+  .new-chat { flex:1; display:flex; align-items:center; gap:8px; padding:9px 12px; border:1px solid var(--border); border-radius:10px; background:var(--card); }
+  .new-chat:hover { border-color:var(--accent); }
+  #chatList { flex:1; overflow-y:auto; padding:0 8px 8px; }
+  .group { color:var(--muted); font-size:12px; padding:12px 8px 4px; }
+  .chat-item { display:flex; align-items:center; gap:4px; padding:7px 8px; border-radius:8px; color:var(--text); text-decoration:none; font-size:14px; }
+  .chat-item:hover { background:var(--hover); }
+  .chat-item.active { background:var(--hover); font-weight:600; }
+  .chat-item .t { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chat-item .dot { width:7px; height:7px; border-radius:50%; background:var(--accent); flex:none; }
+  .chat-item .del { visibility:hidden; background:none; border:0; color:var(--muted); padding:0 4px; border-radius:6px; font-size:13px; }
+  .chat-item:hover .del, .chat-item.active .del { visibility:visible; }
+  .chat-item .del:hover { color:var(--danger); }
+  .side-foot { border-top:1px solid var(--border); padding:10px 12px; font-size:13px; color:var(--muted); }
+  .side-foot input { width:100%; margin-top:4px; font:inherit; font-size:14px; color:var(--text); background:var(--card); border:1px solid var(--border); border-radius:8px; padding:6px 10px; }
+
+  #chat { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .chat-header { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--border); background:var(--header); backdrop-filter:blur(8px); }
+  .chat-title { flex:1; min-width:0; }
+  .chat-title strong { display:block; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chat-title span { color:var(--muted); font-size:13px; }
+  .icon-btn { background:none; border:0; color:var(--muted); font-size:13px; padding:6px 8px; border-radius:8px; white-space:nowrap; }
+  .icon-btn:hover { color:var(--text); background:var(--border); }
+  #menuBtn { display:none; font-size:18px; }
+
+  #thread { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:6px; }
+  .inner { width:100%; max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:6px; }
+  .day { align-self:center; color:var(--muted); font-size:12px; margin:12px 0 4px; padding:2px 10px; border-radius:10px; background:var(--card); border:1px solid var(--border); }
+  .msg { align-self:flex-end; max-width:80%; display:flex; flex-direction:column; align-items:flex-end; }
+  .bubble { background:var(--accent); color:var(--accent-text); padding:9px 14px; border-radius:18px 18px 4px 18px; white-space:pre-wrap; word-break:break-word; }
+  .msg.failed .bubble { opacity:.6; }
+  .msg.reply { align-self:flex-start; align-items:flex-start; max-width:88%; }
+  .msg.reply .bubble { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:18px 18px 18px 4px; }
+  .msg.reply.error .bubble { color:var(--danger); }
+  .msg .info { font-size:11px; color:var(--muted); margin:2px 4px 0; display:flex; gap:8px; align-items:center; }
+  .info button { background:none; border:0; padding:0; font-size:11px; color:var(--muted); text-decoration:underline; }
+  .info button:hover { color:var(--text); }
+  .msg.failed .info, .info .warn { color:var(--danger); }
+  .editor { width:min(560px, 80vw); display:flex; flex-direction:column; gap:6px; align-items:flex-end; }
+  .editor textarea { width:100%; min-height:80px; resize:vertical; font:inherit; color:var(--text); background:var(--card); border:1px solid var(--accent); border-radius:14px; padding:9px 14px; outline:none; }
+  .editor .note { font-size:12px; color:var(--muted); align-self:stretch; }
+  .editor .row { display:flex; gap:8px; }
+  .btn { border:1px solid var(--border); background:var(--card); border-radius:16px; padding:5px 14px; font-size:14px; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-text); }
+  .typing .bubble { display:flex; gap:4px; align-items:center; padding:13px 16px; }
+  .typing .dot { width:7px; height:7px; border-radius:50%; background:var(--muted); animation:typing-bounce 1.2s infinite ease-in-out; }
+  .typing .dot:nth-child(2) { animation-delay:.15s; }
+  .typing .dot:nth-child(3) { animation-delay:.3s; }
+  @keyframes typing-bounce { 0%, 60%, 100% { transform:translateY(0); opacity:.4; } 30% { transform:translateY(-4px); opacity:1; } }
+  @media (prefers-reduced-motion: reduce) { .typing .dot { animation:none; opacity:.7; } }
+  .empty { margin:auto; text-align:center; color:var(--muted); }
+  .empty .big { font-size:40px; }
+
+  .composer { display:flex; align-items:flex-end; gap:8px; width:100%; max-width:792px; margin:0 auto; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .compose-box { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--card); border:1px solid var(--border); border-radius:20px; }
+  .compose-box:focus-within { border-color:var(--accent); }
+  .composer textarea { flex:1; resize:none; font:inherit; color:var(--text); background:transparent; border:0; border-radius:20px; padding:9px 16px; max-height:200px; line-height:1.4; outline:none; }
+  .attach-btn { width:40px; height:40px; flex:none; border-radius:50%; border:1px solid var(--border); background:var(--card); color:var(--muted); font-size:18px; display:grid; place-items:center; }
+  .attach-btn:hover { color:var(--text); border-color:var(--accent); }
+  #attachRow { display:flex; flex-wrap:wrap; gap:6px; padding:8px 10px 0; }
+  #attachRow:empty { display:none; }
+  .chip { display:flex; align-items:center; gap:6px; max-width:220px; padding:4px 6px 4px 4px; border:1px solid var(--border); border-radius:10px; background:var(--bg); font-size:12px; color:var(--text); }
+  .chip img, .chip .ficon { width:34px; height:34px; border-radius:6px; object-fit:cover; flex:none; }
+  .chip .ficon { display:grid; place-items:center; background:var(--accent); color:var(--accent-text); font-size:10px; font-weight:700; text-transform:uppercase; }
+  .chip .fname { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chip .fsize { color:var(--muted); }
+  .chip button { background:none; border:0; color:var(--muted); padding:0 2px; }
+  .chip.lost { opacity:.5; }
+  .chip.download { cursor:pointer; background:var(--card); margin-top:4px; }
+  .chip.download:hover { border-color:var(--accent); }
+  .bubble-files { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; margin-bottom:4px; }
+  .bubble-files img.thumb { max-width:180px; max-height:180px; border-radius:12px; border:1px solid var(--border); display:block; }
+  #attachError { text-align:center; font-size:12px; color:var(--danger); padding:0 16px 4px; }
+  #attachError:empty { display:none; }
+  #chat.dragging::after { content:"Drop files to attach"; position:fixed; inset:12px; border:2px dashed var(--accent); border-radius:16px; background:color-mix(in srgb, var(--bg) 85%, transparent); display:grid; place-items:center; font-size:20px; color:var(--accent); pointer-events:none; }
+  .send-btn { width:40px; height:40px; flex:none; border-radius:50%; border:0; background:var(--accent); color:var(--accent-text); display:grid; place-items:center; }
+  .send-btn:disabled { opacity:.4; cursor:default; }
+  .hint { text-align:center; font-size:11px; color:var(--muted); padding:0 16px 8px; }
+
+  @media (max-width: 760px) {
+    #sidebar { position:fixed; inset:0 auto 0 0; z-index:10; transform:translateX(-100%); transition:transform .2s; box-shadow:0 0 24px #0004; }
+    body.side-open #sidebar { transform:none; }
+    #menuBtn { display:block; }
+    .msg { max-width:88%; }
+  }
+
+  /* ---------- Inbox (owner) ---------- */
+  #board main { max-width:680px; margin:40px auto; padding:0 16px; }
+  #board h1 { font-size:22px; margin:0 0 8px; }
+  .muted { color:var(--muted); font-size:14px; }
+  #board ul { list-style:none; padding:0; margin:16px 0 0; display:flex; flex-direction:column; gap:12px; }
+  #board li.card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
+  #board li.card.new { border-color:var(--accent); }
+  .card .meta { color:var(--muted); font-size:13px; margin-bottom:6px; }
+  .card .q, .card .a { white-space:pre-wrap; word-break:break-word; padding:4px 0; }
+  .card .a { color:var(--muted); border-left:3px solid var(--border); padding-left:10px; margin:2px 0 8px; }
+  .tag { font-size:11px; color:var(--muted); border:1px solid var(--border); border-radius:6px; padding:0 5px; margin-left:4px; }
+</style>
+</head>
+<body>
+
+<!-- ===== Sender: chat app (default) ===== -->
+<div id="app" hidden>
+  <aside id="sidebar">
+    <div class="side-top">
+      <button class="new-chat" id="newChatBtn" title="Start a new chat">＋ New chat</button>
+    </div>
+    <nav id="chatList" aria-label="Chats"></nav>
+    <div class="side-foot">
+      <label for="name">Your name</label>
+      <input id="name" placeholder="optional, leave blank to stay anonymous" maxlength="60">
+    </div>
+  </aside>
+
+  <section id="chat">
+    <header class="chat-header">
+      <button class="icon-btn" id="menuBtn" aria-label="Show chats">☰</button>
+      <div class="chat-title">
+        <strong id="chatTitle">New chat</strong>
+        <span>Messages go straight to me</span>
+      </div>
+      <button class="icon-btn" id="windowBtn" title="Open another chat in a new window">⧉ New window</button>
+    </header>
+    <div id="thread" aria-live="polite"></div>
+    <div id="attachError" role="alert"></div>
+    <div class="composer">
+      <button class="attach-btn" id="attachBtn" type="button" aria-label="Attach files" title="Attach files (images, PDF, Word, Excel, PowerPoint, text)">📎</button>
+      <input type="file" id="fileInput" multiple hidden>
+      <div class="compose-box">
+        <div id="attachRow"></div>
+        <textarea id="msg" rows="1" placeholder="Type a message…" maxlength="10000"></textarea>
+      </div>
+      <button class="send-btn" id="sendBtn" aria-label="Send" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+      </button>
+    </div>
+    <div class="hint">Enter to send · Shift + Enter for a new line · Drop or paste files to attach · Chats are kept only on this device</div>
+  </section>
+</div>
+
+<!-- ===== Owner: inbox view (?inbox) ===== -->
+<section id="board" hidden>
+  <main>
+    <h1>Inbox</h1>
+    <span id="conn" class="muted">Connecting…</span>
+    <ul id="list"></ul>
+    <p id="empty" class="muted">No messages yet. Chats appear here after someone clicks Send.</p>
+  </main>
+</section>
+
+<script>
+// Anyone who knows this topic name can send messages, so keep it secret.
+// This is a template: board_config.py fills in the real topic from board_local.json
+// and writes index.html, which is the page to give to senders.
+const TOPIC = "__BOARD_TOPIC__";
+const SERVER = "https://ntfy.sh";
+const MODEL = "opus";               // every chat is answered by Opus 5.5
+const replyTopic = conv => `${TOPIC}-c-${conv}`;  // each chat's answers arrive on its own topic
+const ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
+const INLINE_LIMIT = 3800;          // ntfy refuses plain messages over 4096 bytes
+const encoder = new TextEncoder();
+
+const isInbox = new URLSearchParams(location.search).has("inbox");
+document.getElementById(isInbox ? "board" : "app").hidden = false;
+
+const store = {
+  get(key, fallback) { try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(key); } catch {} }
+};
+
+function newId() {
+  const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, b => chars[b & 63]).join("");
+}
+
+// JSON with only ASCII characters, so it can travel in an HTTP header.
+const asciiJson = obj => JSON.stringify(obj).replace(/[\u007f-￿]/g,
+  c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+
+// Send meta + text as one ntfy message. Long text goes as an attached file.
+async function publish(topic, meta, text) {
+  const body = JSON.stringify(text == null ? meta : { ...meta, text });
+  const res = encoder.encode(body).length <= INLINE_LIMIT
+    ? await fetch(SERVER, { method: "POST", body: JSON.stringify({ topic, message: body }) })
+    : await fetch(`${SERVER}/${topic}`, { method: "PUT", body: text,
+        headers: { "Filename": "message.txt", "X-Message": asciiJson(meta) } });
+  if (!res.ok) throw new Error(res.status);
+}
+
+// Read the meta (and text) of an ntfy event sent by publish() or the backend.
+async function readEvent(event) {
+  let meta;
+  try { meta = JSON.parse(event.message); } catch { return null; }
+  if (!meta || typeof meta !== "object" || meta.v !== 2) return null;
+  if (meta.type === "file" || meta.type === "answer-file") return meta;   // files are fetched as binary elsewhere
+  if (typeof meta.text !== "string" && event.attachment) {
+    try {
+      const url = new URL(event.attachment.url);
+      if (url.origin !== SERVER || !url.pathname.startsWith("/file/")) throw new Error("bad url");
+      const response = await fetch(url, { redirect: "error" });
+      if (!response.ok) throw new Error(response.status);
+      meta.text = await response.text();
+    } catch {
+      meta.text = null;
+    }
+  }
+  return meta;
+}
+
+/* ----- attachments ----- */
+// Keep in step with file_store.py on the backend.
+const FILE_EXT = ("png jpg jpeg gif webp pdf docx pptx xlsx txt md markdown csv tsv json xml html htm css js ts jsx tsx " +
+  "py java c cc cpp h hpp cs go rs rb php swift kt sh sql yaml yml toml ini cfg log tex r m ipynb").split(" ");
+const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_FILES = 10;
+const fileExt = name => (name.includes(".") ? name.split(".").pop() : "").toLowerCase();
+const sizeLabel = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
+
+// Upload one file to ntfy as an attachment. The real name travels in the metadata,
+// since HTTP headers can't carry Japanese or Chinese file names.
+async function uploadFile(conv, file, blob) {
+  const meta = { v: 2, type: "file", conv, file: { id: file.id, name: file.name, size: file.size, type: file.type } };
+  const res = await fetch(`${SERVER}/${TOPIC}`, { method: "PUT", body: blob,
+    headers: { "Filename": "upload." + (fileExt(file.name) || "bin"), "X-Message": asciiJson(meta) } });
+  if (!res.ok) throw new Error(res.status);
+}
+
+// A small preview stored with the chat, so images still show after a reload.
+async function makeThumb(blob) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const scale = Math.min(1, 360 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.75);
+  } catch { return null; }
+}
+
+function fileChip(file, onRemove) {
+  const chip = el("div", "chip" + (file.lost ? " lost" : ""));
+  chip.title = file.name + (file.lost ? " (not sent)" : "");
+  if (file.thumb) { const img = el("img"); img.src = file.thumb; img.alt = ""; chip.append(img); }
+  else chip.append(el("span", "ficon", fileExt(file.name).slice(0, 4) || "file"));
+  const text = el("div");
+  text.style.minWidth = "0";
+  text.append(el("div", "fname", file.name), el("div", "fsize", file.lost ? "not sent" : sizeLabel(file.size)));
+  chip.append(text);
+  if (onRemove) chip.append(linkButton("✕", onRemove));
+  return chip;
+}
+
+// Files Claude sends back are kept in this browser's database (ntfy deletes them after ~3 hours).
+const fileDb = (() => {
+  let opening = null;
+  const open = () => opening || (opening = new Promise((resolve, reject) => {
+    const request = indexedDB.open("tb2-files:" + TOPIC, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("files");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  }));
+  const run = (mode, fn) => open().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction("files", mode);
+    const result = fn(tx.objectStore("files"));
+    tx.oncomplete = () => resolve(result.result);
+    tx.onerror = () => reject(tx.error);
+  }));
+  return {
+    put: (id, blob) => run("readwrite", s => s.put(blob, id)).catch(() => {}),
+    get: id => run("readonly", s => s.get(id)).catch(() => undefined),
+    remove: id => run("readwrite", s => s.delete(id)).catch(() => {}),
+  };
+})();
+
+async function downloadAnswerFile(file) {
+  let blob = await fileDb.get(file.id);
+  if (!blob && file.url) {
+    try {
+      const response = await fetch(file.url, { redirect: "error" });
+      if (response.ok) { blob = await response.blob(); fileDb.put(file.id, blob); }
+    } catch {}
+  }
+  if (!blob) { alert(`"${file.name}" is no longer available. Ask for it again.`); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = file.name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+const dayLabel = t => new Date(t).toLocaleDateString(undefined, { weekday:"short", year:"numeric", month:"short", day:"numeric" });
+const timeLabel = t => new Date(t).toLocaleTimeString(undefined, { hour:"2-digit", minute:"2-digit" });
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+function linkButton(label, onClick, className) {
+  const b = el("button", className, label);
+  b.type = "button";
+  b.onclick = e => { e.preventDefault(); e.stopPropagation(); onClick(); };
+  return b;
+}
+
+/* ================= Sender (chat app) ================= */
+if (!isInbox) {
+  const PREFIX = "tb2:" + TOPIC + ":chat:";   // one localStorage entry per chat
+  const NAME_KEY = "name:" + TOPIC;
+  const TYPING_MAX_MS = 15 * 60 * 1000;       // after this, offer "Retry" instead of dots
+  const SUBSCRIBE_MAX_MS = 13 * 60 * 60 * 1000; // ntfy keeps messages about 12 hours
+
+  const thread = document.getElementById("thread");
+  const input = document.getElementById("msg");
+  const sendBtn = document.getElementById("sendBtn");
+  const nameInput = document.getElementById("name");
+  const chatList = document.getElementById("chatList");
+  const chatTitle = document.getElementById("chatTitle");
+  const attachRow = document.getElementById("attachRow");
+  const attachError = document.getElementById("attachError");
+  const fileInput = document.getElementById("fileInput");
+  let draftFiles = [];              // files attached in the composer, not sent yet
+  const fileBlobs = new Map();      // file id -> File, kept until uploaded (lost on reload)
+
+  /* ----- storage ----- */
+  // Turn: { id, rev, text, time, sent: "sending"|"sent"|"failed", waitSince,
+  //         answer, answerRev, answerTime, error, errorRev }
+  // A turn's answer belongs to it only while answerRev === rev, so an edited
+  // message (rev + 1) waits for its new answer and ignores late old ones.
+  function loadChats() {
+    const chats = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(PREFIX)) continue;
+      const chat = store.get(key, null);
+      if (chat && ID_RE.test(chat.id) && Array.isArray(chat.turns)) chats[chat.id] = chat;
+    }
+    return chats;
+  }
+  const saveChat = chat => { chat.updated = Date.now(); store.set(PREFIX + chat.id, chat); };
+
+  // One-time move of the old single-chat history into its own chat.
+  (function migrate() {
+    const OLD = "sent:" + TOPIC;
+    const old = store.get(OLD, null);
+    if (!Array.isArray(old) || !old.length || store.get("tb2:migrated:" + TOPIC, false)) return;
+    const chat = { id: newId(), title: "Earlier messages", created: Date.now(), turns: [] };
+    for (const m of [...old].sort((a, b) => a.time - b.time)) {
+      if (m.status === "reply") {
+        const last = chat.turns[chat.turns.length - 1];
+        if (last && last.answerRev !== 0) Object.assign(last, { answer: m.text, answerRev: 0, answerTime: m.time });
+        continue;
+      }
+      chat.turns.push({ id: newId(), rev: 0, text: m.text, time: m.time, waitSince: m.time,
+                        sent: m.status === "failed" ? "failed" : "sent" });
+    }
+    for (const t of chat.turns) {
+      if (t.sent === "sent" && t.answerRev !== 0) Object.assign(t, { errorRev: 0, error: "No reply was received for this message." });
+    }
+    if (chat.turns.length) saveChat(chat);
+    store.set("tb2:migrated:" + TOPIC, true);
+  })();
+
+  let chats = loadChats();
+  let activeId = null;
+  let editing = null;   // { chatId, turnId, draft }
+
+  const chatName = chat => {
+    if (chat.title) return chat.title;
+    const first = chat.turns[0];
+    if (!first) return "New chat";
+    return first.text.replace(/\s+/g, " ").slice(0, 60) || (first.files && first.files[0] ? "📎 " + first.files[0].name : "New chat");
+  };
+  const isPending = t => t.sent === "sent" && t.answerRev !== t.rev && t.errorRev !== t.rev;
+
+  /* ----- routing: #c=<chat id> opens a chat, so any chat can open in its own window ----- */
+  function readHash() {
+    const m = location.hash.match(/^#c=([A-Za-z0-9_-]{8,40})$/);
+    return m && chats[m[1]] ? m[1] : null;
+  }
+  function openChat(id) {
+    activeId = id;
+    editing = null;
+    const want = id ? "#c=" + id : "#new";
+    if (location.hash !== want) history.replaceState(null, "", want);
+    document.body.classList.remove("side-open");
+    render(true);
+    input.focus();
+  }
+  window.addEventListener("hashchange", () => openChat(readHash()));
+
+  /* ----- rendering ----- */
+  function renderSidebar() {
+    chatList.replaceChildren();
+    const list = Object.values(chats).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    if (!list.length) { chatList.append(el("div", "group", "No chats yet")); return; }
+    let lastGroup = "";
+    const today = new Date().toDateString();
+    const yesterday = new Date(Date.now() - 864e5).toDateString();
+    for (const chat of list) {
+      const d = new Date(chat.updated || chat.created).toDateString();
+      const group = d === today ? "Today" : d === yesterday ? "Yesterday" : dayLabel(chat.updated || chat.created);
+      if (group !== lastGroup) { chatList.append(el("div", "group", group)); lastGroup = group; }
+      const a = el("a", "chat-item" + (chat.id === activeId ? " active" : ""));
+      a.href = "#c=" + chat.id;
+      a.title = "Click to open · ⌘-click to open in a new window";
+      a.onclick = e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // let the browser open a new tab/window
+        e.preventDefault();
+        openChat(chat.id);
+      };
+      a.append(el("span", "t", chatName(chat)));
+      if (chat.turns.some(isPending)) a.append(el("span", "dot"));
+      a.append(linkButton("✕", () => deleteChat(chat.id), "del"));
+      chatList.append(a);
+    }
+  }
+
+  let typingTimer = null;
+  function renderThread(scrollToEnd) {
+    const nearEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+    const keepScroll = thread.scrollTop;
+    clearTimeout(typingTimer);
+    thread.replaceChildren();
+    const chat = activeId && chats[activeId];
+    chatTitle.textContent = chat ? chatName(chat) : "New chat";
+    document.title = chat ? chatName(chat) + " · Message Board" : "Message Board";
+    if (!chat || !chat.turns.length) {
+      thread.innerHTML = '<div class="empty"><div class="big">👋</div>Start a new chat. Each chat is its own conversation.</div>';
+      return;
+    }
+    const inner = el("div", "inner");
+    let lastDay = "";
+    let nextExpiry = Infinity;
+    chat.turns.forEach((turn) => {
+      const day = dayLabel(turn.time);
+      if (day !== lastDay) { inner.append(el("div", "day", day)); lastDay = day; }
+      inner.append(renderUserTurn(chat, turn));
+
+      if (turn.answerRev === turn.rev && typeof turn.answer === "string") {
+        const wrap = el("div", "msg reply");
+        const info = el("div", "info");
+        info.append(el("span", "", "Reply · " + timeLabel(turn.answerTime || turn.time)));
+        info.append(linkButton("Copy", () => navigator.clipboard && navigator.clipboard.writeText(turn.answer)));
+        wrap.append(el("div", "bubble", turn.answer));
+        if (turn.answerFiles && turn.answerFiles.length) {
+          const box = el("div", "bubble-files");
+          box.style.justifyContent = "flex-start";
+          for (const file of turn.answerFiles) {
+            const chip = fileChip(file);
+            chip.classList.add("download");
+            chip.title = "Download " + file.name;
+            chip.append(linkButton("⬇", () => downloadAnswerFile(file)));
+            chip.onclick = () => downloadAnswerFile(file);
+            box.append(chip);
+          }
+          wrap.append(box);
+        }
+        wrap.append(info);
+        inner.append(wrap);
+      } else if (turn.sent === "sent" && turn.errorRev === turn.rev) {
+        const wrap = el("div", "msg reply error");
+        const info = el("div", "info");
+        info.append(linkButton("Retry", () => retryAnswer(chat.id, turn.id)));
+        wrap.append(el("div", "bubble", "Couldn't get an answer" + (turn.error ? ": " + turn.error : ".")), info);
+        inner.append(wrap);
+      } else if (turn.sent === "sent") {
+        const waited = Date.now() - (turn.waitSince || turn.time);
+        if (waited < TYPING_MAX_MS) {
+          const wrap = el("div", "msg reply typing");
+          wrap.setAttribute("aria-label", "Typing");
+          const bubble = el("div", "bubble");
+          bubble.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
+          wrap.append(bubble, el("div", "info", "Typing…"));
+          inner.append(wrap);
+          nextExpiry = Math.min(nextExpiry, TYPING_MAX_MS - waited);
+        } else {
+          const wrap = el("div", "msg reply");
+          const info = el("div", "info");
+          info.append(el("span", "warn", "No reply yet."), linkButton("Retry", () => retryAnswer(chat.id, turn.id)));
+          wrap.append(info);
+          inner.append(wrap);
+        }
+      }
+    });
+    thread.append(inner);
+    if (nextExpiry !== Infinity) typingTimer = setTimeout(() => renderThread(false), nextExpiry + 50);
+    thread.scrollTop = scrollToEnd || nearEnd ? thread.scrollHeight : keepScroll;
+  }
+
+  function renderUserTurn(chat, turn) {
+    const wrap = el("div", "msg " + turn.sent);
+    if (editing && editing.chatId === chat.id && editing.turnId === turn.id) {
+      const box = el("div", "editor");
+      const ta = el("textarea");
+      ta.value = editing.draft;
+      ta.maxLength = 10000;
+      ta.oninput = () => { editing.draft = ta.value; };
+      ta.onkeydown = e => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); saveEdit(); }
+        if (e.key === "Escape") { editing = null; renderThread(false); }
+      };
+      const later = chat.turns.length - 1 - chat.turns.indexOf(turn);
+      const note = el("div", "note", "Sending replaces this message's answer" +
+        (later ? ` and removes the ${later} message${later > 1 ? "s" : ""} after it.` : ".") +
+        (sentFiles(turn).length ? " Attached files stay attached." : ""));
+      const row = el("div", "row");
+      row.append(linkButton("Cancel", () => { editing = null; renderThread(false); }, "btn"),
+                 linkButton("Send", saveEdit, "btn primary"));
+      if (turn.files && turn.files.length) box.append(renderFiles(turn));
+      box.append(ta, note, row);
+      wrap.append(box);
+      setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
+      return wrap;
+    }
+    const info = el("div", "info");
+    if (turn.sent === "sending") info.append(el("span", "", "Sending…"));
+    else if (turn.sent === "failed") info.append(linkButton("Not sent, tap to retry", () => deliver(chat.id, turn.id)));
+    else info.append(el("span", "", timeLabel(turn.time) + (turn.rev ? " · Edited" : "") + " · Sent ✓"));
+    if (turn.sent !== "sending") {
+      info.append(linkButton("Edit", () => { editing = { chatId: chat.id, turnId: turn.id, draft: turn.text }; renderThread(false); }));
+    }
+    if (turn.files && turn.files.length) wrap.append(renderFiles(turn));
+    if (turn.text) wrap.append(el("div", "bubble", turn.text));
+    wrap.append(info);
+    return wrap;
+  }
+
+  function renderFiles(turn) {
+    const box = el("div", "bubble-files");
+    for (const file of turn.files) {
+      if (file.thumb && !file.lost) {
+        const img = el("img", "thumb");
+        img.src = file.thumb; img.alt = file.name; img.title = file.name;
+        box.append(img);
+      } else box.append(fileChip(file));
+    }
+    return box;
+  }
+
+  const sentFiles = turn => (turn.files || []).filter(f => !f.lost);
+
+  function render(scrollToEnd) {
+    renderSidebar();
+    renderThread(scrollToEnd);
+    subscribe();
+  }
+
+  /* ----- actions ----- */
+  function findTurn(chatId, turnId) {
+    const chat = chats[chatId];
+    const turn = chat && chat.turns.find(t => t.id === turnId);
+    return turn ? { chat, turn } : null;
+  }
+
+  async function deliver(chatId, turnId) {
+    let found = findTurn(chatId, turnId);
+    if (!found) return;
+    const { turn } = found;
+    const rev = turn.rev, text = turn.text;
+    turn.sent = "sending";
+    saveChat(found.chat); render(false);
+    let ok = true;
+    try {
+      // Files first: the backend must have them before the message that uses them.
+      for (const file of turn.files || []) {
+        if (file.sent || file.lost) continue;
+        const blob = fileBlobs.get(file.id);
+        if (!blob) { file.lost = true; continue; }   // page was reloaded before it was uploaded
+        await uploadFile(chatId, file, blob);
+        file.sent = true;
+        fileBlobs.delete(file.id);
+        saveChat(found.chat);
+      }
+      const files = sentFiles(turn).map(({ id, name, size, type }) => ({ id, name, size, type }));
+      if (!text && !files.length) throw new Error("nothing to send");
+      await publish(TOPIC, { v: 2, type: rev ? "edit" : "ask", conv: chatId, msg: turnId, rev,
+                             model: MODEL, name: nameInput.value.trim() || undefined,
+                             files: files.length ? files : undefined }, text);
+    } catch { ok = false; }
+    found = findTurn(chatId, turnId);       // another window may have changed the chat meanwhile
+    if (!found || found.turn.rev !== rev) return;
+    found.turn.sent = ok ? "sent" : "failed";
+    if (ok) found.turn.waitSince = Date.now();
+    saveChat(found.chat); render(false);
+  }
+
+  function send() {
+    const text = input.value.trim();
+    if (!text && !draftFiles.length) return;
+    let chat = activeId && chats[activeId];
+    if (!chat) {
+      chat = { id: newId(), created: Date.now(), turns: [] };
+      chats[chat.id] = chat;
+      activeId = chat.id;
+      history.replaceState(null, "", "#c=" + chat.id);
+    }
+    const turn = { id: newId(), rev: 0, text, time: Date.now(), sent: "sending" };
+    if (draftFiles.length) {
+      turn.files = draftFiles.map(({ blob, ...file }) => { fileBlobs.set(file.id, blob); return { ...file, sent: false }; });
+      draftFiles = [];
+      renderDraftFiles();
+    }
+    chat.turns.push(turn);
+    saveChat(chat);
+    input.value = ""; autoGrow(); updateSendButton();
+    render(true);
+    deliver(chat.id, turn.id);
+    input.focus();
+  }
+
+  function saveEdit() {
+    if (!editing) return;
+    const found = findTurn(editing.chatId, editing.turnId);
+    const text = editing.draft.trim();
+    editing = null;
+    if (!found || (!text && !sentFiles(found.turn).length) || text === found.turn.text) { renderThread(false); return; }
+    const { chat, turn } = found;
+    chat.turns = chat.turns.slice(0, chat.turns.indexOf(turn) + 1);  // later messages are replaced, as in other AI chats
+    turn.text = text;
+    turn.rev += 1;
+    turn.time = Date.now();
+    for (const key of ["answer", "answerRev", "answerTime", "error", "errorRev"]) delete turn[key];
+    saveChat(chat);
+    deliver(chat.id, turn.id);
+  }
+
+  function retryAnswer(chatId, turnId) {
+    const found = findTurn(chatId, turnId);
+    if (!found) return;
+    delete found.turn.errorRev; delete found.turn.error;
+    deliver(chatId, turnId);   // same version again: the backend resends or re-answers it
+  }
+
+  function deleteChat(id) {
+    const chat = chats[id];
+    if (!chat || !confirm(`Delete "${chatName(chat)}"? This removes it from this device and from the board's saved chats.`)) return;
+    delete chats[id];
+    store.remove(PREFIX + id);
+    for (const turn of chat.turns) for (const f of turn.answerFiles || []) fileDb.remove(f.id);
+    publish(TOPIC, { v: 2, type: "delete", conv: id }).catch(() => {});
+    if (activeId === id) openChat(null); else render(false);
+  }
+
+  /* ----- answers: one connection for every chat that is waiting ----- */
+  let source = null, sourceKey = "";
+  const seenEvents = new Set();
+  const answerFileUrls = new Map(), answerFileJobs = new Map();
+  function subscribe() {
+    const now = Date.now();
+    const waiting = Object.values(chats)
+      .map(chat => ({ chat, since: Math.min(...chat.turns.filter(isPending).map(t => t.waitSince || t.time)) }))
+      .filter(x => x.since !== Infinity && now - x.since < SUBSCRIBE_MAX_MS)
+      .sort((a, b) => b.since - a.since).slice(0, 40);
+    const topics = waiting.map(x => replyTopic(x.chat.id)).sort();
+    const key = topics.join(",");
+    if (key === sourceKey) return;
+    sourceKey = key;
+    if (source) { source.close(); source = null; }
+    if (!topics.length) return;
+    const since = Math.floor(Math.min(...waiting.map(x => x.since)) / 1000) - 120;
+    source = new EventSource(`${SERVER}/${key}/sse?since=${since}`);
+    source.onmessage = async ({ data }) => {
+      let event;
+      try { event = JSON.parse(data); } catch { return; }
+      if (event.event !== "message" || seenEvents.has(event.id)) return;
+      seenEvents.add(event.id);
+      const meta = await readEvent(event);
+      if (!meta || typeof meta.conv !== "string" || event.topic !== replyTopic(meta.conv)) return;
+      const found = findTurn(meta.conv, meta.msg);
+      if (!found || found.turn.rev !== meta.rev) return;   // an answer to an older version
+      if (meta.type === "answer-file") {   // a file Claude sends back; its answer follows
+        const file = meta.file || {};
+        if (!ID_RE.test(String(file.id)) || !event.attachment) return;
+        const url = new URL(event.attachment.url);
+        if (url.origin !== SERVER || !url.pathname.startsWith("/file/")) return;
+        answerFileUrls.set(file.id, url.href);
+        const job = fetch(url, { redirect: "error" }).then(r => r.ok ? r.blob() : null)
+          .then(blob => blob && fileDb.put(file.id, blob)).catch(() => {});
+        answerFileJobs.set(file.id, job);
+        return;
+      }
+      const { chat, turn } = found;
+      if (meta.type === "answer") {
+        if (typeof meta.text !== "string") {
+          Object.assign(turn, { errorRev: turn.rev, error: "The answer expired before it could load. Tap Retry." });
+        } else {
+          const files = Array.isArray(meta.files) ? meta.files.filter(f => f && ID_RE.test(String(f.id))).slice(0, 5) : [];
+          await Promise.all(files.map(f => answerFileJobs.get(f.id)));   // finish saving files first
+          Object.assign(turn, { answer: meta.text, answerRev: turn.rev, answerTime: event.time * 1000,
+            answerFiles: files.map(f => ({ id: f.id, name: String(f.name || "file").slice(0, 150),
+                                          size: Number(f.size) || 0, url: answerFileUrls.get(f.id) })) });
+          delete turn.errorRev; delete turn.error;
+        }
+      } else if (meta.type === "error" && turn.answerRev !== turn.rev) {
+        Object.assign(turn, { errorRev: turn.rev, error: String(meta.error || "").slice(0, 300) });
+      } else return;
+      saveChat(chat);
+      render(false);
+    };
+  }
+
+  // Keep every open window in step: another window may have sent, edited or deleted a chat.
+  window.addEventListener("storage", e => {
+    if (e.key !== null && !e.key.startsWith(PREFIX)) return;
+    chats = loadChats();
+    if (activeId && !chats[activeId]) activeId = null;
+    render(false);
+  });
+
+  /* ----- composer ----- */
+  function autoGrow() {
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 200) + "px";
+  }
+  const updateSendButton = () => { sendBtn.disabled = !input.value.trim() && !draftFiles.length; };
+  input.addEventListener("input", () => { autoGrow(); updateSendButton(); });
+
+  /* ----- attaching files: button, drag and drop, paste ----- */
+  let errorTimer = null;
+  function showAttachError(message) {
+    attachError.textContent = message;
+    clearTimeout(errorTimer);
+    errorTimer = setTimeout(() => { attachError.textContent = ""; }, 6000);
+  }
+  function renderDraftFiles() {
+    attachRow.replaceChildren(...draftFiles.map(file =>
+      fileChip(file, () => { draftFiles = draftFiles.filter(f => f !== file); renderDraftFiles(); })));
+    updateSendButton();
+  }
+  async function addFiles(list) {
+    const problems = [];
+    for (const blob of list) {
+      const name = blob.name || "pasted-image." + ((blob.type.split("/")[1] || "png").replace("jpeg", "jpg"));
+      if (draftFiles.length >= MAX_FILES) { problems.push(`You can attach up to ${MAX_FILES} files per message.`); break; }
+      if (!FILE_EXT.includes(fileExt(name))) { problems.push(`${name}: this file type isn't supported.`); continue; }
+      if (blob.size > MAX_FILE_BYTES) { problems.push(`${name}: larger than ${sizeLabel(MAX_FILE_BYTES)}.`); continue; }
+      if (!blob.size) { problems.push(`${name}: the file is empty.`); continue; }
+      const file = { id: newId(), name: name.slice(0, 200), size: blob.size, type: blob.type || "", blob };
+      draftFiles.push(file);
+      renderDraftFiles();
+      if (IMAGE_EXT.includes(fileExt(name))) {
+        file.thumb = await makeThumb(blob);
+        renderDraftFiles();
+      }
+    }
+    if (problems.length) showAttachError(problems.join(" "));
+    input.focus();
+  }
+  fileInput.accept = FILE_EXT.map(e => "." + e).join(",");
+  document.getElementById("attachBtn").onclick = () => fileInput.click();
+  fileInput.onchange = () => { addFiles([...fileInput.files]); fileInput.value = ""; };
+  input.addEventListener("paste", e => {
+    const files = [...(e.clipboardData ? e.clipboardData.files : [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  const chatPane = document.getElementById("chat");
+  let dragDepth = 0;
+  chatPane.addEventListener("dragenter", e => {
+    if (![...e.dataTransfer.types].includes("Files")) return;
+    e.preventDefault(); dragDepth++; chatPane.classList.add("dragging");
+  });
+  chatPane.addEventListener("dragover", e => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+  chatPane.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; chatPane.classList.remove("dragging"); } });
+  chatPane.addEventListener("drop", e => {
+    e.preventDefault(); dragDepth = 0; chatPane.classList.remove("dragging");
+    if (e.dataTransfer.files.length) addFiles([...e.dataTransfer.files]);
+  });
+  input.addEventListener("keydown", e => {
+    // Don't send while a Japanese/Chinese IME is still composing.
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }
+  });
+  sendBtn.onclick = send;
+  document.getElementById("newChatBtn").onclick = () => openChat(null);
+  document.getElementById("menuBtn").onclick = () => document.body.classList.toggle("side-open");
+  document.getElementById("windowBtn").onclick = () =>
+    window.open(location.href.split("#")[0] + "#new", "_blank", "width=900,height=800");
+  thread.addEventListener("click", () => document.body.classList.remove("side-open"));
+
+  nameInput.value = store.get(NAME_KEY, "");
+  nameInput.addEventListener("input", () => store.set(NAME_KEY, nameInput.value.trim()));
+
+  openChat(readHash());
+}
+
+/* ================= Inbox (owner) ================= */
+if (isInbox) {
+  const STORE_KEY = "tb2inbox:" + TOPIC;
+  const list = document.getElementById("list");
+  const empty = document.getElementById("empty");
+  const conn = document.getElementById("conn");
+  const openedAt = Math.floor(Date.now() / 1000);
+  document.title = "Inbox";
+
+  // Keep a local copy, since the public ntfy server only caches ~12 hours.
+  // { seen: [event ids], convs: { id: { id, name, last, deleted, turns: [{ msg, rev, text, time, answer, answerRev }] } } }
+  const saved = store.get(STORE_KEY, { seen: [], convs: {} });
+  const seen = new Set(saved.seen);
+  const persist = () => { saved.seen = [...seen].slice(-3000); store.set(STORE_KEY, saved); };
+
+  function render() {
+    list.replaceChildren();
+    const convs = Object.values(saved.convs).sort((a, b) => b.last - a.last).slice(0, 200);
+    empty.hidden = convs.length > 0;
+    for (const c of convs) {
+      const li = el("li", "card" + (c.last >= openedAt ? " new" : ""));
+      const meta = el("div", "meta", (c.legacy ? "Old page" : "Chat " + c.id.slice(0, 6)) + " · " +
+        (c.name || "Anonymous") + " · " + new Date(c.last * 1000).toLocaleString());
+      if (c.deleted) meta.append(el("span", "tag", "deleted by sender"));
+      li.append(meta);
+      for (const t of c.turns) {
+        const q = el("div", "q", t.text == null ? "(could not load this message)" : t.text);
+        if (t.rev) q.append(el("span", "tag", "edited"));
+        li.append(q);
+        if (t.files && t.files.length) li.append(el("div", "meta", "📎 " + t.files.join(", ")));
+        if (!c.legacy) li.append(el("div", "a", t.answerRev === t.rev && t.answer != null ? t.answer : "Waiting for the answer…"));
+      }
+      list.append(li);
+    }
+  }
+
+  function conv(id) {
+    return saved.convs[id] || (saved.convs[id] = { id, last: 0, turns: [] });
+  }
+
+  async function onQuestion(event) {
+    const meta = await readEvent(event);
+    if (!meta) {   // a message from an old copy of the page
+      const c = conv("old-page");
+      c.legacy = true; c.last = Math.max(c.last, event.time);
+      c.turns.push({ msg: event.id, rev: 0, text: event.message, time: event.time });
+      c.turns = c.turns.slice(-100);
+      return;
+    }
+    if (typeof meta.conv !== "string" || !ID_RE.test(meta.conv)) return;
+    const c = conv(meta.conv);
+    c.last = Math.max(c.last, event.time);
+    if (meta.name) c.name = String(meta.name).slice(0, 60);
+    if (meta.type === "delete") { c.deleted = true; return; }
+    if (meta.type !== "ask" && meta.type !== "edit") return;   // file uploads are listed with their message
+    const files = Array.isArray(meta.files) ? meta.files.map(f => String(f && f.name || "file")).slice(0, 10) : [];
+    const i = c.turns.findIndex(t => t.msg === meta.msg);
+    if (i < 0) c.turns.push({ msg: meta.msg, rev: meta.rev, text: meta.text, files, time: event.time });
+    else if (meta.rev > c.turns[i].rev) {
+      c.turns = c.turns.slice(0, i + 1);
+      Object.assign(c.turns[i], { rev: meta.rev, text: meta.text, files, time: event.time, answer: null, answerRev: null });
+    }
+  }
+
+  async function onAnswer(event) {
+    const meta = await readEvent(event);
+    if (!meta || meta.type !== "answer" || !saved.convs[meta.conv] || typeof meta.text !== "string") return;
+    const t = saved.convs[meta.conv].turns.find(x => x.msg === meta.msg);
+    const files = Array.isArray(meta.files) ? meta.files.map(f => String(f && f.name || "file")).slice(0, 5) : [];
+    if (t && t.rev === meta.rev) Object.assign(t, { answer: meta.text + (files.length ? "\n📎 " + files.join(", ") : ""), answerRev: meta.rev });
+  }
+
+  let answers = null, answersKey = "";
+  function watchAnswers() {
+    const ids = Object.values(saved.convs).filter(c => !c.legacy && !c.deleted)
+      .sort((a, b) => b.last - a.last).slice(0, 40).map(c => replyTopic(c.id)).sort();
+    const key = ids.join(",");
+    if (key === answersKey) return;
+    answersKey = key;
+    if (answers) answers.close();
+    answers = ids.length ? new EventSource(`${SERVER}/${key}/sse?since=all`) : null;
+    if (answers) answers.onmessage = e => handle(e, onAnswer);
+  }
+
+  async function handle(e, fn) {
+    let event; try { event = JSON.parse(e.data); } catch { return; }
+    if (event.event !== "message" || seen.has(event.id)) return;
+    seen.add(event.id);
+    await fn(event);
+    persist(); render(); watchAnswers();
+  }
+
+  render(); watchAnswers();
+  const es = new EventSource(`${SERVER}/${TOPIC}/sse?since=all`);
+  es.onopen = () => conn.textContent = "● Live";
+  es.onerror = () => conn.textContent = "Reconnecting…";
+  es.onmessage = e => handle(e, onQuestion);
+}
+</script>
+</body>
+</html>

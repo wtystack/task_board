@@ -1,0 +1,118 @@
+MESSAGE BOARD - QUICK GUIDE
+===========================
+
+Everything lives in this folder: ~/Downloads/task_board
+
+WHAT IT DOES
+    People open index.html and chat with Claude, like ChatGPT:
+    - "New chat" starts a separate conversation; past chats are listed on the left.
+    - Each chat has its own memory: Claude sees that chat's earlier messages, never other chats.
+    - Any chat can open in its own window ("New window", or Cmd-click a chat).
+    - "Edit" under a sent message changes it. Claude answers the new version and the
+      new answer replaces the old one. Messages after the edited one are removed,
+      as in other AI chat apps.
+    - Files can be attached with 📎, by dragging them onto the chat, or by pasting an
+      image. Up to 10 files per message, 10 MB each. Supported: images (PNG, JPG, GIF,
+      WebP), PDF, Word, PowerPoint, Excel (.docx .pptx .xlsx), and text or code files
+      (txt, md, csv, json, py, ...). Claude can refer back to them later in the same chat.
+    - Claude can send files back (for example an edited PDF, Word file or spreadsheet):
+      they appear under its answer with a download button and stay saved in the
+      sender's browser. Up to 5 files of 15 MB per answer.
+    - Chats are saved in the sender's browser. "✕" deletes a chat from their device
+      and from this Mac.
+
+DAILY USE
+    Double-click open_task_board.command and click "Start board".
+    That starts the backend and opens your web inbox (http://localhost:8000/?inbox).
+    Keep the panel open. Closing it stops the backend.
+    The panel shows how many chats Claude is answering right now.
+
+    Give people the current index.html once (they double-click it to open).
+    index.html is built automatically from index.template.html when the board starts.
+    Copies of the old one-chat page still work, without chats or editing.
+
+FIRST-TIME SETUP (once)
+    0. On a fresh copy of the project, create the Python environment for Claude's code:
+           cd ~/Downloads/task_board
+           python3 -m venv .answer-venv
+           .answer-venv/bin/pip install -r requirements-sandbox.txt
+       The first start also creates board_local.json with a new random topic.
+    1. Install LibreOffice, so Claude sees PowerPoint/Word pages as they really look:
+           brew install --cask libreoffice
+    2. Confirm Claude answers:
+           python3 ~/Downloads/task_board/receiver.py --test "Say hello"
+    3. Test Claude's code sandbox. Code running (needed to edit PDFs and Office files)
+       stays OFF until every check passes:
+           python3 ~/Downloads/task_board/receiver.py --sandbox-test
+       Run step 3 again after each Claude Code update (code running switches itself
+       off when the Claude Code version changes).
+
+HOW ANSWERS ARE MADE
+    For every message, the backend starts its own background Claude Code process
+    (claude -p, model Opus 5.5) with that chat's history, working in that chat's own
+    folder. It can read and write files there, and (after the sandbox test passed)
+    run code in Claude Code's sandbox: no internet, no access outside that chat's
+    folder, so one chat can never see another chat's files or anything else on this
+    Mac. Word, PowerPoint and Excel files are kept as the original plus a PDF made by
+    LibreOffice (pictures and layout). Without LibreOffice, a text version instead.
+    Different chats are answered at the same time; messages within one chat are
+    answered in order.
+    Up to 6 chats are answered at once; more wait in line. To change it:
+        TASK_BOARD_MAX_PARALLEL=10 python3 ~/Downloads/task_board/receiver.py
+    An answer that takes more than 15 minutes is stopped
+    (TASK_BOARD_ANSWER_TIMEOUT, in seconds).
+
+FILES
+    index.template.html     The chat page (and the inbox at ?inbox), without the topic
+    index.html              The page to give senders: the template with your topic filled in
+    board_local.json        Your private settings: the ntfy topic. Keep it secret, never commit it
+    task_board.py           The desktop panel (open_task_board.command starts it)
+    receiver.py             The backend: receives messages, runs Claude, sends answers
+    board_engine.py         Keeps the chats and runs one Claude process per chat
+    file_store.py           Saves attached files (cleans them, makes PDFs of Office files)
+    privacy.py              Removes emails/phones/IPs from messages and hidden data from files
+    board_config.py         Settings: model, parallel limit, Claude's instructions
+    send_answer.py          Sends answers; run "python3 send_answer.py <chat-id>" to resend one
+    requirements-sandbox.txt  Python libraries for Claude's sandboxed code
+    start_receiver.command  Runs the backend without the panel
+
+    Created while running (not in git, see .gitignore):
+    conversations/          One file per chat (only readable by you), Claude's chat memory
+    conversations/files/    Each chat's folder: attached files, and outbox/ with files Claude sent back
+    conversations/prompt_logs/  Exactly what was sent to Claude, one log per chat
+    .answer-venv/           Python with PDF/Office libraries for Claude's sandboxed code (326 MB)
+    .libreoffice-profile/   LibreOffice settings used for converting uploads
+    .sandbox-verified       Written when the sandbox test passed (holds the Claude Code version)
+    .last_id                Remembers the last received message. Leave it.
+
+    To give the board a new topic (for example if it leaked): change "topic" in
+    board_local.json, restart the board, and send everyone the new index.html.
+
+RUN WITHOUT THE PANEL
+    python3 ~/Downloads/task_board/receiver.py      (or double-click start_receiver.command)
+    Stop with Ctrl + C.
+
+PRIVACY NOTES
+    Claude never receives anything from the page directly. receiver.py decides what
+    goes into each prompt: the message text, earlier messages of that chat and the
+    attached files. The sender's name, IP address and device never reach Claude.
+    - Emails, phone numbers and IP addresses typed in a message are replaced with
+      [email], [phone] and [IP address] before Claude sees them or they are saved.
+      Everything else is kept, including place names (苏州, 网师园) and people's names.
+      (The sender's own page and your inbox page still show what they typed.)
+      The contents of attached files are not changed.
+    - Hidden data in uploaded files is removed when they are saved: GPS location,
+      camera/phone model and comments in photos (JPG, PNG, WebP), and author/creator
+      fields in PDFs, author/company/comment-author names and photo GPS in Word,
+      PowerPoint and Excel files. PDF cleaning is best effort: fields stored in
+      compressed parts of a PDF can't be reached.
+    - conversations/prompt_logs/ shows exactly what Claude received for each answer.
+      Turn it off with TASK_BOARD_PROMPT_LOG=0. Each log is deleted with its chat.
+    Messages and answers travel through ntfy.sh. Anyone who knows the topic name
+    (in board_local.json and the built index.html) can send messages, and anyone who knows a chat's id can read its
+    answers. ntfy.sh keeps messages for about 12 hours.
+    The board never records IP addresses or device details. ntfy.sh itself sees the
+    IP address of each browser that connects to it.
+    Long messages, answers and attached files travel as ntfy attachments, which
+    anyone with the (random) link can download until they expire after about 3 hours.
+    The backend keeps attached and returned files on this Mac until the chat is deleted.

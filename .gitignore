@@ -1,0 +1,22 @@
+# This Mac's private settings: the ntfy topic works like the board's password
+board_local.json
+# Built from index.template.html with the topic filled in
+index.html
+
+# Chats, uploaded and returned files, prompt logs
+conversations/
+
+# Machine-specific runtime files
+.answer-venv/
+.answer-cwd/
+.libreoffice-profile/
+.sandbox-verified
+.last_id
+.task_board.lock
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+
+# Claude Code settings from the old FakeChat setup
+.claude/

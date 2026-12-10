@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Publish answers to the chat pages through ntfy.
+
+Run directly to resend the latest answer of one chat:
+    python3 send_answer.py <chat-id>
+"""
+import json
+import sys
+import time
+import urllib.request
+
+from board_config import CONV_DIR, ID_RE, LEGACY_REPLY_TOPIC, SERVER, SSL_CTX, reply_topic
+
+INLINE_LIMIT = 3800  # ntfy rejects plain messages over 4096 bytes; bigger text goes as a file
+
+
+def _send(request: urllib.request.Request) -> None:
+    with urllib.request.urlopen(request, timeout=30, context=SSL_CTX) as response:
+        if json.load(response).get("event") != "message":
+            raise ValueError("ntfy did not confirm the message.")
+
+
+def publish(topic: str, meta: dict, text=None) -> None:
+    """Send meta (plus text) as one ntfy message; large text becomes an attachment."""
+    body = json.dumps(meta if text is None else dict(meta, text=text), ensure_ascii=False)
+    if len(body.encode("utf-8")) <= INLINE_LIMIT:
+        payload = json.dumps({"topic": topic, "message": body}, ensure_ascii=False)
+        _send(urllib.request.Request(SERVER, data=payload.encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}))
+        return
+    _send(urllib.request.Request(
+        f"{SERVER}/{topic}", data=text.encode("utf-8"), method="PUT",
+        headers={"Filename": "answer.txt", "Content-Type": "text/plain; charset=utf-8",
+                 "X-Message": json.dumps(meta, ensure_ascii=True)},
+    ))
+
+
+def publish_with_retry(topic: str, meta: dict, text=None, attempts: int = 4) -> None:
+    for attempt in range(attempts):
+        try:
+            publish(topic, meta, text)
+            return
+        except (OSError, ValueError):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(2 * (attempt + 1))
+
+
+def publish_file(topic: str, meta: dict, path) -> None:
+    """Send a file Claude made; its real name travels in the metadata (headers are ASCII only)."""
+    ext = path.suffix.lstrip(".").lower()
+    ext = ext if ext.isascii() and ext.isalnum() else "bin"
+    _send(urllib.request.Request(
+        f"{SERVER}/{topic}", data=path.read_bytes(), method="PUT",
+        headers={"Filename": f"file.{ext}", "X-Message": json.dumps(meta, ensure_ascii=True)},
+    ))
+
+
+def publish_answer_v2(conv: str, msg: str, rev: int, text: str, files=()) -> None:
+    """files: [(file meta {"id","name","size"}, path)]. Files go first, then the answer listing them."""
+    topic = reply_topic(conv)
+    for meta, path in files:
+        for attempt in range(4):
+            try:
+                publish_file(topic, {"v": 2, "type": "answer-file", "conv": conv, "msg": msg, "rev": rev,
+                                     "file": meta}, path)
+                break
+            except (OSError, ValueError):
+                if attempt == 3:
+                    raise
+                time.sleep(2 * (attempt + 1))
+    meta = {"v": 2, "type": "answer", "conv": conv, "msg": msg, "rev": rev}
+    if files:
+        meta["files"] = [m for m, _ in files]
+    publish_with_retry(topic, meta, text)
+
+
+def publish_error_v2(conv: str, msg: str, rev: int, reason: str) -> None:
+    publish_with_retry(reply_topic(conv), {"v": 2, "type": "error", "conv": conv, "msg": msg, "rev": rev,
+                                           "error": reason[:300]})
+
+
+def publish_legacy(answer: str) -> None:
+    """Reply format understood by copies of the old single-chat index.html."""
+    body = answer.encode("utf-8")
+    if len(body) <= 4096:
+        payload = json.dumps({"topic": LEGACY_REPLY_TOPIC, "message": answer}, ensure_ascii=False)
+        request = urllib.request.Request(SERVER, data=payload.encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+    else:
+        request = urllib.request.Request(
+            f"{SERVER}/{LEGACY_REPLY_TOPIC}", data=body, method="PUT",
+            headers={"Filename": "answer.txt", "Content-Type": "text/plain; charset=utf-8"},
+        )
+    _send(request)
+
+
+def main() -> None:
+    if len(sys.argv) != 2 or not ID_RE.match(sys.argv[1]):
+        raise SystemExit("Usage: python3 send_answer.py <chat-id>   (chat ids are the file names in conversations/)")
+    conv = sys.argv[1]
+    try:
+        data = json.loads((CONV_DIR / f"{conv}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Could not read that chat: {error}") from error
+    answered = [t for t in data.get("turns", []) if t.get("answer_rev") == t.get("rev") and t.get("answer")]
+    if not answered:
+        raise SystemExit("That chat has no answer to resend.")
+    turn = answered[-1]
+    folder = CONV_DIR / "files" / conv
+    files = [({"id": f["id"], "name": f["name"], "size": f["size"]}, folder / f["path"])
+             for f in turn.get("out_files", []) if (folder / f["path"]).is_file()]
+    try:
+        publish_answer_v2(conv, turn["id"], turn["rev"], turn["answer"], files)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Could not send reply: {error}") from error
+    print("Reply accepted by ntfy.")
+
+
+if __name__ == "__main__":
+    main()
