@@ -131,7 +131,7 @@ def sandbox_settings(workdir: Path) -> dict:
         "permissions": {
             # Read/Write/Edit tools: only inside the working folder (the chat folder).
             "blockReadsOutsideWorkingDirectories": True,
-            "deny": ["WebFetch", "WebSearch"],
+            "deny": ["WebFetch"],   # would download web pages from this Mac; stays off
         },
     }
 
@@ -156,7 +156,8 @@ def run_claude(prompt: str, model: str, job: dict, lock) -> tuple:
     env = {k: v for k, v in os.environ.items()
            if k not in ("MESSAGE_BOARD_CLAUDE_SESSION", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
     if workdir is not None:
-        tools = "Read,Write,Edit,Bash" if job.get("code") else "Read,Write,Edit"
+        # WebSearch runs on Anthropic's servers: it adds no internet access to this Mac or the sandbox.
+        tools = "Read,Write,Edit,Bash,WebSearch" if job.get("code") else "Read,Write,Edit,WebSearch"
         command += ["--system-prompt", job.get("system_prompt", SYSTEM_PROMPT), "--tools", tools, "--allowedTools", tools,
                     "--permission-mode", "dontAsk", "--permission-prompts", "none",
                     "--settings", json.dumps(sandbox_settings(workdir))]
@@ -292,8 +293,8 @@ class Board:
             with os.fdopen(fd, "a", encoding="utf-8") as log:
                 stamp = time.strftime("%Y-%m-%d %H:%M:%S")
                 tools = ("none" if not job.get("workdir") else
-                         "Read/Write/Edit + sandboxed Bash, this chat's folder only" if job.get("code") else
-                         "Read/Write/Edit, this chat's folder only")
+                         "Read/Write/Edit + sandboxed Bash, this chat's folder only; WebSearch" if job.get("code") else
+                         "Read/Write/Edit, this chat's folder only; WebSearch")
                 log.write(f"===== {stamp} · message {job['msg']} version {job['rev']} · "
                           f"model {MODELS.get(job['model'], job['model'])} · tools: {tools}\n{prompt}\n\n")
         except OSError as error:

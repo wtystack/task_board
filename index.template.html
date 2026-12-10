@@ -58,6 +58,7 @@
   .msg.reply { align-self:flex-start; align-items:flex-start; max-width:88%; }
   .msg.reply .bubble { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:18px 18px 18px 4px; }
   .msg.reply.error .bubble { color:var(--danger); }
+  .msg.reply .bubble a { color:var(--accent); word-break:break-all; }
   .msg .info { font-size:11px; color:var(--muted); margin:2px 4px 0; display:flex; gap:8px; align-items:center; }
   .info button { background:none; border:0; padding:0; font-size:11px; color:var(--muted); text-decoration:underline; }
   .info button:hover { color:var(--text); }
@@ -326,6 +327,31 @@ function el(tag, className, text) {
   if (text != null) node.textContent = text;
   return node;
 }
+// Text with web links made clickable. Links are built as elements (never as HTML), only
+// http(s) links count, and they open in a new tab without telling the site where they came from.
+const URL_RE = /https?:\/\/[^\s<>"'`。、，！？；：（）「」『』【】]+/gu;   // CJK punctuation ends a link
+function linkedText(className, text) {
+  const node = el("div", className);
+  let last = 0;
+  for (const match of text.matchAll(URL_RE)) {
+    let url = match[0];
+    // Leave sentence punctuation and closing brackets outside the link.
+    const trimmed = url.replace(/[.,;:!?。、，！？)\]}）」』】>]+$/u, "");
+    url = trimmed;
+    node.append(document.createTextNode(text.slice(last, match.index)));
+    let href = null;
+    try { const u = new URL(url); if (u.protocol === "https:" || u.protocol === "http:") href = u.href; } catch {}
+    if (href) {
+      const a = el("a", "", url);
+      a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
+      node.append(a);
+    } else node.append(document.createTextNode(url));
+    last = match.index + url.length;
+  }
+  node.append(document.createTextNode(text.slice(last)));
+  return node;
+}
+
 function linkButton(label, onClick, className) {
   const b = el("button", className, label);
   b.type = "button";
@@ -472,7 +498,7 @@ if (!isInbox) {
         const info = el("div", "info");
         info.append(el("span", "", "Reply · " + timeLabel(turn.answerTime || turn.time)));
         info.append(linkButton("Copy", () => navigator.clipboard && navigator.clipboard.writeText(turn.answer)));
-        wrap.append(el("div", "bubble", turn.answer));
+        wrap.append(linkedText("bubble", turn.answer));
         if (turn.answerFiles && turn.answerFiles.length) {
           const box = el("div", "bubble-files");
           box.style.justifyContent = "flex-start";
