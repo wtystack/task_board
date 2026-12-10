@@ -206,6 +206,19 @@ function newId() {
 const asciiJson = obj => JSON.stringify(obj).replace(/[\u007f-￿]/g,
   c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 
+// Turn a refused ntfy request into a short reason people can act on.
+async function ntfyError(res) {
+  let detail = "";
+  try { detail = (await res.json()).error || ""; } catch {}
+  const hint = res.status === 429 ? "too many messages from this network, wait a few minutes"
+    : res.status === 413 ? "file too large for the relay"
+    : res.status === 507 || /quota|limit/i.test(detail) ? "the relay's upload limit for this network was reached"
+    : "";
+  return new Error(`HTTP ${res.status}${detail ? ": " + detail : ""}${hint ? " (" + hint + ")" : ""}`);
+}
+const sendReason = error => error instanceof TypeError
+  ? "could not reach ntfy.sh (blocked by this network or browser?)" : String(error.message || error).slice(0, 200);
+
 // Send meta + text as one ntfy message. Long text goes as an attached file.
 async function publish(topic, meta, text) {
   const body = JSON.stringify(text == null ? meta : { ...meta, text });
@@ -213,7 +226,7 @@ async function publish(topic, meta, text) {
     ? await fetch(SERVER, { method: "POST", body: JSON.stringify({ topic, message: body }) })
     : await fetch(`${SERVER}/${topic}`, { method: "PUT", body: text,
         headers: { "Filename": "message.txt", "X-Message": asciiJson(meta) } });
-  if (!res.ok) throw new Error(res.status);
+  if (!res.ok) throw await ntfyError(res);
 }
 
 // Read the meta (and text) of an ntfy event sent by publish() or the backend.
@@ -248,11 +261,37 @@ const sizeLabel = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) 
 
 // Upload one file to ntfy as an attachment. The real name travels in the metadata,
 // since HTTP headers can't carry Japanese or Chinese file names.
+// ntfy.sh's free service takes at most 2 MB per file, so files travel in pieces.
+const CHUNK_BYTES = 1900000;
 async function uploadFile(conv, file, blob) {
-  const meta = { v: 2, type: "file", conv, file: { id: file.id, name: file.name, size: file.size, type: file.type } };
-  const res = await fetch(`${SERVER}/${TOPIC}`, { method: "PUT", body: blob,
-    headers: { "Filename": "upload." + (fileExt(file.name) || "bin"), "X-Message": asciiJson(meta) } });
-  if (!res.ok) throw new Error(res.status);
+  const parts = Math.max(1, Math.ceil(blob.size / CHUNK_BYTES));
+  for (let part = 0; part < parts; part++) {
+    const meta = { v: 2, type: "file", conv, part, parts,
+                   file: { id: file.id, name: file.name, size: file.size, type: file.type } };
+    const res = await fetch(`${SERVER}/${TOPIC}`, { method: "PUT",
+      body: blob.slice(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES),
+      headers: { "Filename": `part${part}.bin`, "X-Message": asciiJson(meta) } });
+    if (!res.ok) throw await ntfyError(res);
+  }
+}
+
+// Join the pieces of a file Claude sent back. Each piece must arrive complete
+// (its size is checked; a broken-off download is retried), or there's no file at all.
+async function fetchParts(urls, sizes) {
+  const pieces = [];
+  for (let i = 0; i < urls.length; i++) {
+    let piece = null;
+    for (let attempt = 0; attempt < 3 && !piece; attempt++) {
+      try {
+        const response = await fetch(urls[i], { redirect: "error" });
+        const blob = response.ok ? await response.blob() : null;
+        if (blob && (!sizes || blob.size === sizes[i])) piece = blob;
+      } catch {}
+    }
+    if (!piece) return null;
+    pieces.push(piece);
+  }
+  return new Blob(pieces);
 }
 
 // A small preview stored with the chat, so images still show after a reload.
@@ -304,10 +343,11 @@ const fileDb = (() => {
 
 async function downloadAnswerFile(file) {
   let blob = await fileDb.get(file.id);
-  if (!blob && file.url) {
+  const urls = file.urls || (file.url ? [file.url] : []);
+  if (!blob && urls.length) {
     try {
-      const response = await fetch(file.url, { redirect: "error" });
-      if (response.ok) { blob = await response.blob(); fileDb.put(file.id, blob); }
+      blob = await fetchParts(urls, file.sizes);
+      if (blob) fileDb.put(file.id, blob);
     } catch {}
   }
   if (!blob) { alert(`"${file.name}" is no longer available. Ask for it again.`); return; }
@@ -571,7 +611,12 @@ if (!isInbox) {
     }
     const info = el("div", "info");
     if (turn.sent === "sending") info.append(el("span", "", "Sending…"));
-    else if (turn.sent === "failed") info.append(linkButton("Not sent, tap to retry", () => deliver(chat.id, turn.id)));
+    else if (turn.sent === "failed") {
+      const missing = (turn.files || []).some(f => !f.sent && !f.lost && !fileBlobs.has(f.id));
+      info.append(linkButton("Not sent, tap to retry", () => deliver(chat.id, turn.id)));
+      if (turn.sendError) info.append(el("span", "warn", turn.sendError));
+      if (missing) info.append(el("span", "warn", "The page was reloaded: attach the file again in a new message."));
+    }
     else info.append(el("span", "", timeLabel(turn.time) + (turn.rev ? " · Edited" : "") + " · Sent ✓"));
     if (turn.sent !== "sending") {
       info.append(linkButton("Edit", () => { editing = { chatId: chat.id, turnId: turn.id, draft: turn.text }; renderThread(false); }));
@@ -616,7 +661,7 @@ if (!isInbox) {
     const rev = turn.rev, text = turn.text;
     turn.sent = "sending";
     saveChat(found.chat); render(false);
-    let ok = true;
+    let ok = true, reason = "";
     try {
       // Files first: the backend must have them before the message that uses them.
       for (const file of turn.files || []) {
@@ -633,10 +678,11 @@ if (!isInbox) {
       await publish(TOPIC, { v: 2, type: rev ? "edit" : "ask", conv: chatId, msg: turnId, rev,
                              model: MODEL, name: nameInput.value.trim() || undefined,
                              files: files.length ? files : undefined }, text);
-    } catch { ok = false; }
+    } catch (error) { ok = false; reason = sendReason(error); }
     found = findTurn(chatId, turnId);       // another window may have changed the chat meanwhile
     if (!found || found.turn.rev !== rev) return;
     found.turn.sent = ok ? "sent" : "failed";
+    if (ok) delete found.turn.sendError; else found.turn.sendError = reason;
     if (ok) found.turn.waitSince = Date.now();
     saveChat(found.chat); render(false);
   }
@@ -701,7 +747,7 @@ if (!isInbox) {
   /* ----- answers: one connection for every chat that is waiting ----- */
   let source = null, sourceKey = "";
   const seenEvents = new Set();
-  const answerFileUrls = new Map(), answerFileJobs = new Map();
+  const answerFileUrls = new Map(), answerFileJobs = new Map(), answerFileParts = new Map();
   function subscribe() {
     const now = Date.now();
     const waiting = Object.values(chats)
@@ -730,10 +776,21 @@ if (!isInbox) {
         if (!ID_RE.test(String(file.id)) || !event.attachment) return;
         const url = new URL(event.attachment.url);
         if (url.origin !== SERVER || !url.pathname.startsWith("/file/")) return;
-        answerFileUrls.set(file.id, url.href);
-        const job = fetch(url, { redirect: "error" }).then(r => r.ok ? r.blob() : null)
-          .then(blob => blob && fileDb.put(file.id, blob)).catch(() => {});
-        answerFileJobs.set(file.id, job);
+        const parts = Number.isInteger(meta.parts) && meta.parts > 0 && meta.parts <= 10 ? meta.parts : 1;
+        const part = Number.isInteger(meta.part) && meta.part >= 0 && meta.part < parts ? meta.part : 0;
+        let entry = answerFileParts.get(file.id);
+        if (!entry) {   // first piece: the answer waits (up to 2 minutes) until all pieces are saved
+          entry = { urls: new Array(parts).fill(null), sizes: new Array(parts).fill(null) };
+          entry.done = new Promise(resolve => { entry.resolve = resolve; setTimeout(resolve, 120000); });
+          answerFileParts.set(file.id, entry);
+          answerFileJobs.set(file.id, entry.done);
+        }
+        entry.urls[part] = url.href;
+        entry.sizes[part] = Number(event.attachment.size) || null;
+        if (entry.urls.every(Boolean)) {
+          answerFileUrls.set(file.id, { urls: entry.urls, sizes: entry.sizes });
+          fetchParts(entry.urls, entry.sizes).then(blob => blob && fileDb.put(file.id, blob)).catch(() => {}).then(entry.resolve);
+        }
         return;
       }
       const { chat, turn } = found;
@@ -745,7 +802,7 @@ if (!isInbox) {
           await Promise.all(files.map(f => answerFileJobs.get(f.id)));   // finish saving files first
           Object.assign(turn, { answer: meta.text, answerRev: turn.rev, answerTime: event.time * 1000,
             answerFiles: files.map(f => ({ id: f.id, name: String(f.name || "file").slice(0, 150),
-                                          size: Number(f.size) || 0, url: answerFileUrls.get(f.id) })) });
+                                          size: Number(f.size) || 0, ...(answerFileUrls.get(f.id) || {}) })) });
           delete turn.errorRev; delete turn.error;
         }
       } else if (meta.type === "error" && turn.answerRev !== turn.rev) {

@@ -209,7 +209,7 @@ def collect_outbox(workdir: Path, outbox: Path):
         if len(found) >= MAX_RETURN_FILES:
             notes.append(f"{path.name} was not sent (at most {MAX_RETURN_FILES} files per reply).")
         elif info.st_size > MAX_RETURN_BYTES:
-            notes.append(f"{path.name} was not sent (larger than 15 MB).")
+            notes.append(f"{path.name} was not sent (larger than 10 MB).")
         elif info.st_size:
             found.append({"id": secrets.token_urlsafe(12), "name": path.name[:150],
                           "path": str(path.relative_to(workdir)), "size": info.st_size})

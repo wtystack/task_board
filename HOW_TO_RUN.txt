@@ -17,7 +17,7 @@ WHAT IT DOES
       (txt, md, csv, json, py, ...). Claude can refer back to them later in the same chat.
     - Claude can send files back (for example an edited PDF, Word file or spreadsheet):
       they appear under its answer with a download button and stay saved in the
-      sender's browser. Up to 5 files of 15 MB per answer.
+      sender's browser. Up to 5 files of 10 MB per answer.
     - Chats are saved in the sender's browser. "✕" deletes a chat from their device
       and from this Mac.
 
@@ -91,6 +91,14 @@ FILES
 RUN WITHOUT THE PANEL
     python3 ~/Downloads/task_board/receiver.py      (or double-click start_receiver.command)
     Stop with Ctrl + C.
+
+NTFY.SH FREE LIMITS (per network address, i.e. per sender's internet connection)
+    - 2 MB per file: larger files are split into 1.9 MB pieces automatically and
+      joined again on arrival, so files up to 10 MB work.
+    - 20 MB of files stored at once (each kept 3 hours), and 250 messages per day.
+      Every message, every file piece and every answer counts. Your Mac sends all
+      answers, so heavy use of the board can reach your Mac's daily 250.
+    When a limit is reached, the page shows the reason next to "Not sent".
 
 PRIVACY NOTES
     Claude never receives anything from the page directly. receiver.py decides what

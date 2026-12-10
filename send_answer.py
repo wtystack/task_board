@@ -9,7 +9,7 @@ import sys
 import time
 import urllib.request
 
-from board_config import CONV_DIR, ID_RE, LEGACY_REPLY_TOPIC, SERVER, SSL_CTX, reply_topic
+from board_config import CHUNK_BYTES, CONV_DIR, ID_RE, LEGACY_REPLY_TOPIC, SERVER, SSL_CTX, reply_topic
 
 INLINE_LIMIT = 3800  # ntfy rejects plain messages over 4096 bytes; bigger text goes as a file
 
@@ -47,28 +47,30 @@ def publish_with_retry(topic: str, meta: dict, text=None, attempts: int = 4) -> 
 
 
 def publish_file(topic: str, meta: dict, path) -> None:
-    """Send a file Claude made; its real name travels in the metadata (headers are ASCII only)."""
-    ext = path.suffix.lstrip(".").lower()
-    ext = ext if ext.isascii() and ext.isalnum() else "bin"
-    _send(urllib.request.Request(
-        f"{SERVER}/{topic}", data=path.read_bytes(), method="PUT",
-        headers={"Filename": f"file.{ext}", "X-Message": json.dumps(meta, ensure_ascii=True)},
-    ))
+    """Send a file Claude made, in pieces small enough for ntfy.sh's free limit.
+    Its real name travels in the metadata (headers are ASCII only)."""
+    data = path.read_bytes()
+    pieces = [data[i:i + CHUNK_BYTES] for i in range(0, len(data), CHUNK_BYTES)] or [b""]
+    for index, piece in enumerate(pieces):
+        part_meta = dict(meta, part=index, parts=len(pieces))
+        for attempt in range(4):
+            try:
+                _send(urllib.request.Request(
+                    f"{SERVER}/{topic}", data=piece, method="PUT",
+                    headers={"Filename": f"part{index}.bin", "X-Message": json.dumps(part_meta, ensure_ascii=True)},
+                ))
+                break
+            except (OSError, ValueError):
+                if attempt == 3:
+                    raise
+                time.sleep(2 * (attempt + 1))
 
 
 def publish_answer_v2(conv: str, msg: str, rev: int, text: str, files=()) -> None:
     """files: [(file meta {"id","name","size"}, path)]. Files go first, then the answer listing them."""
     topic = reply_topic(conv)
     for meta, path in files:
-        for attempt in range(4):
-            try:
-                publish_file(topic, {"v": 2, "type": "answer-file", "conv": conv, "msg": msg, "rev": rev,
-                                     "file": meta}, path)
-                break
-            except (OSError, ValueError):
-                if attempt == 3:
-                    raise
-                time.sleep(2 * (attempt + 1))
+        publish_file(topic, {"v": 2, "type": "answer-file", "conv": conv, "msg": msg, "rev": rev, "file": meta}, path)
     meta = {"v": 2, "type": "answer", "conv": conv, "msg": msg, "rev": rev}
     if files:
         meta["files"] = [m for m, _ in files]

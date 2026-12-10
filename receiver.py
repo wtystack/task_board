@@ -6,7 +6,9 @@
     python3 receiver.py --test "Hi"     answer one question locally to check Claude works
     python3 receiver.py --sandbox-test  check Claude's code sandbox; code running is enabled only if it passes
 """
+import http.client
 import json
+import shutil
 import signal
 import sys
 import threading
@@ -15,8 +17,9 @@ import urllib.request
 from datetime import datetime
 
 from privacy import redact_text
-from board_config import (DEFAULT_MODEL, ID_RE, LEGACY_MODEL_TAGS, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE,
-                          MAX_PARALLEL, MAX_TEXT_CHARS, MODELS, SERVER, SSL_CTX, STATE_FILE, TOPIC)
+from board_config import (CHUNK_BYTES, DEFAULT_MODEL, FILES_DIR, ID_RE, LEGACY_MODEL_TAGS, MAX_FILE_BYTES,
+                          MAX_FILES_PER_MESSAGE, MAX_PARALLEL, MAX_TEXT_CHARS, MODELS, SERVER, SSL_CTX,
+                          STATE_FILE, TOPIC)
 
 PANEL = "--panel" in sys.argv
 _print_lock = threading.Lock()
@@ -38,13 +41,22 @@ def emit(event, data=None):
 
 
 def download(event, limit):
-    """Bytes of an ntfy attachment, or None if missing or over limit."""
-    url = str((event.get("attachment") or {}).get("url", ""))
-    if not url.startswith(SERVER + "/file/"):
+    """Bytes of an ntfy attachment, or None if missing, over limit or incomplete.
+    A download that breaks off early is retried, so a file is never saved half-received."""
+    attachment = event.get("attachment") or {}
+    url, expected = str(attachment.get("url", "")), attachment.get("size")
+    if not url.startswith(SERVER + "/file/") or not isinstance(expected, int) or not 0 < expected <= limit:
         return None
-    with urllib.request.urlopen(url, timeout=60, context=SSL_CTX) as response:
-        data = response.read(limit + 1)
-    return None if len(data) > limit else data
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=60, context=SSL_CTX) as response:
+                data = response.read()
+            if len(data) == expected:
+                return data
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(2 * (attempt + 1))
+    return None
 
 
 def fetch_attachment(event):
@@ -82,12 +94,30 @@ def handle(event, board):
         file_id, name = info.get("id"), info.get("name")
         if not isinstance(file_id, str) or not ID_RE.match(file_id) or not isinstance(name, str):
             return
-        data = download(event, MAX_FILE_BYTES)
+        # Files arrive in pieces (ntfy.sh's free limit is 2 MB per file); join them when complete.
+        part, parts = meta.get("part", 0), meta.get("parts", 1)
+        max_parts = MAX_FILE_BYTES // CHUNK_BYTES + 1
+        if not (isinstance(part, int) and isinstance(parts, int) and 0 <= part < parts <= max_parts):
+            return
+        data = download(event, CHUNK_BYTES)
         if data is None:
             emit("error", {"text": f"Could not receive the file {name[:100]}"})
             return
+        pieces = FILES_DIR / conv / ".parts" / file_id
+        pieces.mkdir(parents=True, exist_ok=True)
+        (pieces / str(part)).write_bytes(data)
+        if not all((pieces / str(i)).exists() for i in range(parts)):
+            return
+        whole = b"".join((pieces / str(i)).read_bytes() for i in range(parts))
+        shutil.rmtree(pieces, ignore_errors=True)
+        if info.get("size") is not None and len(whole) != info.get("size"):
+            emit("error", {"text": f"File not saved: {name[:100]} arrived incomplete, please send it again"})
+            return
+        if len(whole) > MAX_FILE_BYTES:
+            emit("error", {"text": f"File not saved: {name[:100]} is larger than 10 MB"})
+            return
         try:
-            board.add_file(conv, file_id, name[:200], data)
+            board.add_file(conv, file_id, name[:200], whole)
         except ValueError as error:
             emit("error", {"text": f"File not saved: {error}"})
         return
