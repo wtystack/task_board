@@ -21,7 +21,10 @@ TEXT_EXT = {"txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm",
             "tsx", "py", "java", "c", "cc", "cpp", "h", "hpp", "cs", "go", "rs", "rb", "php", "swift", "kt",
             "sh", "sql", "yaml", "yml", "toml", "ini", "cfg", "log", "tex", "r", "m", "ipynb"}
 OFFICE_EXT = {"docx", "pptx", "xlsx"}
-ALLOWED_EXT = IMAGE_EXT | TEXT_EXT | OFFICE_EXT | {"pdf"}
+# Older and other office formats: LibreOffice converts them to the modern format on arrival.
+CONVERT_EXT = {"xls": "xlsx", "doc": "docx", "ppt": "pptx", "rtf": "docx",
+               "odt": "docx", "ods": "xlsx", "odp": "pptx"}
+ALLOWED_EXT = IMAGE_EXT | TEXT_EXT | OFFICE_EXT | set(CONVERT_EXT) | {"pdf"}
 
 MAX_UNZIPPED = 60 * 1024 * 1024   # guard against zip bombs
 MAX_TEXT_OUT = 2 * 1024 * 1024
@@ -128,24 +131,30 @@ def clean_office(data: bytes) -> bytes:
     return out.getvalue()
 
 
-def to_pdf(path: Path, profile: Path):
-    """Render an Office file to PDF with LibreOffice, so Claude sees slides and pages as they look."""
+def convert(path: Path, target_ext: str, profile: Path):
+    """Convert a file with LibreOffice; returns the converted bytes, or None."""
     if not SOFFICE.exists():
         return None
     with _soffice_lock, tempfile.TemporaryDirectory() as tmp:
         try:
             subprocess.run([str(SOFFICE), f"-env:UserInstallation=file://{profile}", "--headless",
-                            "--convert-to", "pdf", "--outdir", tmp, str(path)],
+                            "--convert-to", target_ext, "--outdir", tmp, str(path)],
                            capture_output=True, timeout=180, check=True)
         except (OSError, subprocess.SubprocessError):
             return None
-        made = list(Path(tmp).glob("*.pdf"))
-        if not made:
-            return None
-        target = path.with_name(path.name + ".pdf")
-        target.write_bytes(strip_metadata(made[0].read_bytes(), "pdf"))
-        os.chmod(target, 0o600)
-        return target.name
+        made = list(Path(tmp).glob(f"*.{target_ext}"))
+        return made[0].read_bytes() if made else None
+
+
+def to_pdf(path: Path, profile: Path):
+    """Render an Office file to PDF with LibreOffice, so Claude sees slides and pages as they look."""
+    data = convert(path, "pdf", profile)
+    if data is None:
+        return None
+    target = path.with_name(path.name + ".pdf")
+    target.write_bytes(strip_metadata(data, "pdf"))
+    os.chmod(target, 0o600)
+    return target.name
 
 
 def _write(path: Path, data: bytes):
@@ -163,6 +172,18 @@ def store(folder: Path, file_id: str, name: str, data: bytes, profile: Path) -> 
     folder.mkdir(parents=True, exist_ok=True)
     os.chmod(folder, 0o700)
     stored = f"{file_id}__{safe_name(name)}"
+    if ext in CONVERT_EXT:
+        # The old-format original isn't kept (it carries author details LibreOffice may copy, which
+        # clean_office removes from the converted file); Claude works on the modern version.
+        target_ext = CONVERT_EXT[ext]
+        with tempfile.TemporaryDirectory() as tmp:
+            original = Path(tmp) / f"upload.{ext}"
+            original.write_bytes(data)
+            data = convert(original, target_ext, profile)
+        if data is None:
+            raise ValueError(f"could not convert {name}; please save it as .{target_ext} and send it again")
+        stored = stored[: -len(ext)] + target_ext
+        ext = target_ext
     result = {"stored": stored}
     if ext in OFFICE_EXT:
         try:

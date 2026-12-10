@@ -211,7 +211,7 @@ async function ntfyError(res) {
   let detail = "";
   try { detail = (await res.json()).error || ""; } catch {}
   const hint = res.status === 429 ? "too many messages from this network, wait a few minutes"
-    : res.status === 413 ? "file too large for the relay"
+    : res.status === 413 ? "this internet connection used its free 20 MB of uploads per 3 hours; try again later or from another network"
     : res.status === 507 || /quota|limit/i.test(detail) ? "the relay's upload limit for this network was reached"
     : "";
   return new Error(`HTTP ${res.status}${detail ? ": " + detail : ""}${hint ? " (" + hint + ")" : ""}`);
@@ -251,7 +251,7 @@ async function readEvent(event) {
 
 /* ----- attachments ----- */
 // Keep in step with file_store.py on the backend.
-const FILE_EXT = ("png jpg jpeg gif webp pdf docx pptx xlsx txt md markdown csv tsv json xml html htm css js ts jsx tsx " +
+const FILE_EXT = ("png jpg jpeg gif webp pdf docx pptx xlsx doc ppt xls rtf odt ods odp txt md markdown csv tsv json xml html htm css js ts jsx tsx " +
   "py java c cc cpp h hpp cs go rs rb php swift kt sh sql yaml yml toml ini cfg log tex r m ipynb").split(" ");
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;

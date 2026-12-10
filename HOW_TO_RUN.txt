@@ -13,7 +13,8 @@ WHAT IT DOES
       as in other AI chat apps.
     - Files can be attached with 📎, by dragging them onto the chat, or by pasting an
       image. Up to 10 files per message, 10 MB each. Supported: images (PNG, JPG, GIF,
-      WebP), PDF, Word, PowerPoint, Excel (.docx .pptx .xlsx), and text or code files
+      WebP), PDF, Word, PowerPoint, Excel (.docx .pptx .xlsx, and older .doc .ppt .xls,
+      converted automatically; edited files come back in the new format), and text or code files
       (txt, md, csv, json, py, ...). Claude can refer back to them later in the same chat.
     - Claude can send files back (for example an edited PDF, Word file or spreadsheet):
       they appear under its answer with a download button and stay saved in the

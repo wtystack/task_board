@@ -44,17 +44,25 @@ def _pending(turn):
     return turn.get("answer_rev") != turn["rev"] and turn.get("error_rev") != turn["rev"]
 
 
+def _converted(info):
+    """Note when an old-format file (.xls, .doc, .ppt ...) was converted to the modern format."""
+    old, new = info["name"].rsplit(".", 1)[-1].lower(), info["stored"].rsplit(".", 1)[-1].lower()
+    return f" (converted from .{old} to .{new})" if old != new else ""
+
+
 def _file_lines(file_ids, files, folder):
     lines = []
     for file_id in file_ids:
         info = (files or {}).get(file_id)
         if not info or folder is None:
             lines.append("- (a file that could not be received)")
+        elif info.get("error"):
+            lines.append(f'- "{info["name"]}": could not be opened ({info["error"]}). Tell the user.')
         elif info.get("pdf"):
-            lines.append(f'- "{info["name"]}": original {folder / info["stored"]} ; '
+            lines.append(f'- "{info["name"]}": original{_converted(info)} {folder / info["stored"]} ; '
                          f'PDF showing its pages/slides: {folder / info["pdf"]}')
         elif info.get("text"):
-            lines.append(f'- "{info["name"]}": original {folder / info["stored"]} ; '
+            lines.append(f'- "{info["name"]}": original{_converted(info)} {folder / info["stored"]} ; '
                          f'text version: {folder / info["text"]}')
         else:
             lines.append(f'- "{info["name"]}": {folder / info["stored"]}')
@@ -280,6 +288,13 @@ class Board:
         with self.lock:
             chat = self._load(conv)
             chat.setdefault("files", {})[file_id] = dict(saved, name=name, size=len(data), time=time.time())
+            self._save(chat)
+
+    def add_file_error(self, conv, file_id, name, reason):
+        """Remember an attachment that couldn't be saved, so Claude can tell the sender why."""
+        with self.lock:
+            chat = self._load(conv)
+            chat.setdefault("files", {})[file_id] = {"name": name, "error": reason[:200], "time": time.time()}
             self._save(chat)
 
     def _log_prompt(self, conv, job, prompt):

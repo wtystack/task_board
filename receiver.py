@@ -102,6 +102,7 @@ def handle(event, board):
         data = download(event, CHUNK_BYTES)
         if data is None:
             emit("error", {"text": f"Could not receive the file {name[:100]}"})
+            board.add_file_error(conv, file_id, name[:200], "the file could not be downloaded; please send it again")
             return
         pieces = FILES_DIR / conv / ".parts" / file_id
         pieces.mkdir(parents=True, exist_ok=True)
@@ -112,14 +113,17 @@ def handle(event, board):
         shutil.rmtree(pieces, ignore_errors=True)
         if info.get("size") is not None and len(whole) != info.get("size"):
             emit("error", {"text": f"File not saved: {name[:100]} arrived incomplete, please send it again"})
+            board.add_file_error(conv, file_id, name[:200], "the file arrived incomplete; please send it again")
             return
         if len(whole) > MAX_FILE_BYTES:
             emit("error", {"text": f"File not saved: {name[:100]} is larger than 10 MB"})
+            board.add_file_error(conv, file_id, name[:200], "the file is larger than 10 MB")
             return
         try:
             board.add_file(conv, file_id, name[:200], whole)
         except ValueError as error:
             emit("error", {"text": f"File not saved: {error}"})
+            board.add_file_error(conv, file_id, name[:200], str(error))
         return
     if kind not in ("ask", "edit"):
         return
