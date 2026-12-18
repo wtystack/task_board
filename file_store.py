@@ -164,8 +164,19 @@ MAC_FONT = {
 _FONT_SWAP = {f'"{old}"'.encode(): f'"{new}"'.encode() for new, olds in MAC_FONT.items() for old in olds}
 
 
+# Word and PowerPoint name a separate font for East Asian text. Whatever that font is, the PDF
+# uses a Mac font for it, so Chinese and Japanese never depend on a font this Mac lacks.
+_EAST_ASIAN_SLOT = [
+    (re.compile(rb'(<w:rFonts\b[^>]*?\bw:eastAsia=")[^"]*(")'), rb"\1PingFang SC\2"),        # Word
+    (re.compile(rb'(<w:rFonts\b[^>]*?\bw:eastAsiaTheme=")[^"]*(")'), None),                    # Word theme font
+    (re.compile(rb'(<a:ea\b[^>]*?\btypeface=")[^"]*(")'), rb"\1PingFang SC\2"),              # PowerPoint, themes
+]
+
+
 def with_mac_fonts(data: bytes) -> bytes:
-    """A copy of a Word/PowerPoint/Excel file whose Windows CJK fonts are swapped for Mac fonts."""
+    """A copy of a Word/PowerPoint/Excel file that renders Chinese and Japanese with Mac fonts:
+    the East Asian font of every run becomes PingFang, and known Windows CJK fonts are swapped
+    wherever they appear (Excel names only one font per cell)."""
     source = zipfile.ZipFile(io.BytesIO(data))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
@@ -175,6 +186,11 @@ def with_mac_fonts(data: bytes) -> bytes:
                 for old, new in _FONT_SWAP.items():
                     if old in content:
                         content = content.replace(old, new)
+                for pattern, replacement in _EAST_ASIAN_SLOT:
+                    if replacement is None:     # a theme reference would bring the Windows font back
+                        content = re.sub(rb'\sw:eastAsiaTheme="[^"]*"', b"", content)
+                    else:
+                        content = pattern.sub(replacement, content)
             target.writestr(info, content)
     return out.getvalue()
 
