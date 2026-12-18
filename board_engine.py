@@ -58,6 +58,10 @@ def _file_lines(file_ids, files, folder):
             lines.append("- (a file that could not be received)")
         elif info.get("error"):
             lines.append(f'- "{info["name"]}": could not be opened ({info["error"]}). Tell the user.')
+        elif info.get("pdf") and info.get("text"):
+            lines.append(f'- "{info["name"]}": original{_converted(info)} {folder / info["stored"]} ; '
+                         f'text version (read this for the words): {folder / info["text"]} ; '
+                         f'PDF showing its pages/slides (for layout and pictures): {folder / info["pdf"]}')
         elif info.get("pdf"):
             lines.append(f'- "{info["name"]}": original{_converted(info)} {folder / info["stored"]} ; '
                          f'PDF showing its pages/slides: {folder / info["pdf"]}')
