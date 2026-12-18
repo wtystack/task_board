@@ -10,18 +10,24 @@ import tkinter as tk
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from board_config import BASE_DIR, MAX_PARALLEL, build_page
+from board_config import BASE_DIR, MAX_PARALLEL, SERVER_KEY, build_page
 
 INBOX_PORT = 8000  # keep fixed: the inbox page's saved history is tied to this address
 
 
 class InboxPage(BaseHTTPRequestHandler):
     def do_GET(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        if host not in ("localhost", "127.0.0.1"):     # stop other websites reaching this page by DNS tricks
+            self.send_error(403)
+            return
         if urlsplit(self.path).path not in ("/", "/index.html"):
             self.send_error(404)
             return
         try:
-            page = (BASE_DIR / "index.html").read_bytes()
+            # Only this copy, served on this Mac, gets the key that reads every sender's questions.
+            page = (BASE_DIR / "index.html").read_text(encoding="utf-8").replace(
+                'const BOARD_KEY = "";', f"const BOARD_KEY = {json.dumps(SERVER_KEY)};", 1).encode("utf-8")
         except OSError:
             self.send_error(500, "Could not read the Task Board inbox")
             return
@@ -91,7 +97,7 @@ class TaskBoard:
             self.activity.set(str(error))
             return
         self.button.configure(text="Board running", state="disabled")
-        self.connection.set("Connecting to ntfy…")
+        self.connection.set("Connecting to the board server…")
         threading.Thread(target=self.read_receiver, args=(self.receiver,), daemon=True).start()
         if not self.inbox_opened:
             self.open_inbox()

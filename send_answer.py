@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish answers to the chat pages through ntfy.
+"""Publish answers to the chat pages through the board's server (relay/).
 
 Run directly to resend the latest answer of one chat:
     python3 send_answer.py <chat-id>
@@ -9,19 +9,21 @@ import sys
 import time
 import urllib.request
 
-from board_config import CHUNK_BYTES, CONV_DIR, ID_RE, LEGACY_REPLY_TOPIC, SERVER, SSL_CTX, reply_topic
+from board_config import AUTH, CHUNK_BYTES, CONV_DIR, ID_RE, LEGACY_REPLY_TOPIC, SERVER, SSL_CTX, reply_topic
 
-INLINE_LIMIT = 3800  # ntfy rejects plain messages over 4096 bytes; bigger text goes as a file
+INLINE_LIMIT = 3800  # the server takes plain messages up to 4096 bytes; bigger text goes as a file
 
 
 def _send(request: urllib.request.Request) -> None:
+    for key, value in AUTH.items():
+        request.add_header(key, value)
     with urllib.request.urlopen(request, timeout=30, context=SSL_CTX) as response:
         if json.load(response).get("event") != "message":
-            raise ValueError("ntfy did not confirm the message.")
+            raise ValueError("the server did not confirm the message.")
 
 
 def publish(topic: str, meta: dict, text=None) -> None:
-    """Send meta (plus text) as one ntfy message; large text becomes an attachment."""
+    """Send meta (plus text) as one message; large text becomes an attachment."""
     body = json.dumps(meta if text is None else dict(meta, text=text), ensure_ascii=False)
     if len(body.encode("utf-8")) <= INLINE_LIMIT:
         payload = json.dumps({"topic": topic, "message": body}, ensure_ascii=False)
@@ -47,7 +49,7 @@ def publish_with_retry(topic: str, meta: dict, text=None, attempts: int = 4) -> 
 
 
 def publish_file(topic: str, meta: dict, path) -> None:
-    """Send a file Claude made, in pieces small enough for ntfy.sh's free limit.
+    """Send a file Claude made, in pieces of at most 2 MB.
     Its real name travels in the metadata (headers are ASCII only)."""
     data = path.read_bytes()
     pieces = [data[i:i + CHUNK_BYTES] for i in range(0, len(data), CHUNK_BYTES)] or [b""]
@@ -116,7 +118,7 @@ def main() -> None:
         publish_answer_v2(conv, turn["id"], turn["rev"], turn["answer"], files)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Could not send reply: {error}") from error
-    print("Reply accepted by ntfy.")
+    print("Reply accepted by the server.")
 
 
 if __name__ == "__main__":

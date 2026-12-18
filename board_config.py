@@ -15,7 +15,7 @@ PAGE = BASE_DIR / "index.html"                   # built from the template; the 
 
 
 def _local_topic() -> str:
-    """The ntfy topic works like the board's password, so it lives outside the code.
+    """The board's topic works like a password for sending, so it lives outside the code.
     A fresh copy of the project gets its own random topic on first run."""
     try:
         topic = json.loads(LOCAL_FILE.read_text(encoding="utf-8"))["topic"]
@@ -30,31 +30,33 @@ def _local_topic() -> str:
 
 
 TOPIC = _local_topic()
-SERVER = "https://ntfy.sh"
 
 
-def _local_relay() -> str:
-    """Where the page sends messages. ntfy.sh blocks messages sent by web pages since
-    Dec 16, 2026, so they go through our relay (relay/), set as "relay" in board_local.json.
-    Reading answers still goes straight to ntfy.sh."""
+def _local_server():
+    """The board's own message server (relay/: Firestore + Cloud Storage on Google Cloud),
+    set in board_local.json as "server", with the Mac's secret key as "server_key".
+    The key lets this Mac read every sender's questions and send answers; pages never get it."""
     try:
-        relay = json.loads(LOCAL_FILE.read_text(encoding="utf-8")).get("relay") or SERVER
-    except (OSError, ValueError, AttributeError):
-        relay = SERVER
-    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]+)?", str(relay).rstrip("/")) \
-            and not re.fullmatch(r"http://(localhost|127\.0\.0\.1):[0-9]+", str(relay).rstrip("/")):
-        raise SystemExit(f"{LOCAL_FILE.name}: relay must be an https:// address with no path")
-    return str(relay).rstrip("/")
+        local = json.loads(LOCAL_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        local = {}
+    server, key = str(local.get("server") or "").rstrip("/"), str(local.get("server_key") or "")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]+)?", server) or len(key) < 24:
+        raise SystemExit(f"{LOCAL_FILE.name} needs \"server\" (the relay's https:// address) and "
+                         "\"server_key\" (its secret key). See relay/DEPLOY.txt.")
+    return server, key
 
 
-RELAY = _local_relay()
+SERVER, SERVER_KEY = _local_server()
+AUTH = {"X-Board-Key": SERVER_KEY}       # sent with every request from this Mac
 LEGACY_REPLY_TOPIC = TOPIC + "-replies"  # used by copies of the old single-chat page
 
 
 def build_page() -> Path:
-    """Write index.html from the template with this board's topic (only when it changed)."""
+    """Write index.html from the template with this board's topic and server (only when it changed).
+    The page senders get never contains the Mac's key."""
     page = (PAGE_TEMPLATE.read_text(encoding="utf-8").replace("__BOARD_TOPIC__", TOPIC)
-            .replace("__BOARD_RELAY__", RELAY))
+            .replace("__BOARD_SERVER__", SERVER))
     try:
         if PAGE.read_text(encoding="utf-8") == page:
             return PAGE
@@ -77,8 +79,8 @@ ANSWER_TIMEOUT = int(os.environ.get("TASK_BOARD_ANSWER_TIMEOUT", str(15 * 60))) 
 MAX_CONTEXT_CHARS = 150_000  # oldest turns are left out of Claude's context beyond this
 MAX_TEXT_CHARS = 20_000      # longest message accepted from a page
 MAX_FILE_BYTES = 10 * 1024 * 1024  # largest attachment
-# ntfy.sh's free service takes files of at most 2 MB (and 20 MB stored per network at once),
-# so files travel in pieces of this size and are joined again on arrival.
+# Files travel in pieces of this size (the server takes at most 2 MB per request)
+# and are joined again on arrival.
 CHUNK_BYTES = 1_900_000
 MAX_FILES_PER_MESSAGE = 10
 MAX_RETURN_FILES = 5                  # files Claude may send back with one answer

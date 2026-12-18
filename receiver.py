@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Listen for chat messages on ntfy and have Claude answer each chat in parallel.
+"""Check the board's server for chat messages and have Claude answer each chat in parallel.
 
     python3 receiver.py                 run the backend (Ctrl+C to stop)
     python3 receiver.py --panel         same, with machine-readable lines for task_board.py
@@ -8,6 +8,7 @@
 """
 import http.client
 import json
+import re
 import shutil
 import signal
 import sys
@@ -17,7 +18,7 @@ import urllib.request
 from datetime import datetime
 
 from privacy import redact_text
-from board_config import (CHUNK_BYTES, DEFAULT_MODEL, FILES_DIR, ID_RE, LEGACY_MODEL_TAGS, MAX_FILE_BYTES,
+from board_config import (AUTH, CHUNK_BYTES, DEFAULT_MODEL, FILES_DIR, ID_RE, LEGACY_MODEL_TAGS, MAX_FILE_BYTES,
                           MAX_FILES_PER_MESSAGE, MAX_PARALLEL, MAX_TEXT_CHARS, MODELS, SERVER, SSL_CTX,
                           STATE_FILE, TOPIC)
 
@@ -41,7 +42,7 @@ def emit(event, data=None):
 
 
 def download(event, limit):
-    """Bytes of an ntfy attachment, or None if missing, over limit or incomplete.
+    """Bytes of an attachment, or None if missing, over limit or incomplete.
     A download that breaks off early is retried, so a file is never saved half-received."""
     attachment = event.get("attachment") or {}
     url, expected = str(attachment.get("url", "")), attachment.get("size")
@@ -49,7 +50,8 @@ def download(event, limit):
         return None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(url, timeout=60, context=SSL_CTX) as response:
+            request = urllib.request.Request(url, headers=AUTH)
+            with urllib.request.urlopen(request, timeout=60, context=SSL_CTX) as response:
                 data = response.read()
             if len(data) == expected:
                 return data
@@ -60,7 +62,7 @@ def download(event, limit):
 
 
 def fetch_attachment(event):
-    """Load the text of a long message, which ntfy delivers as a file."""
+    """Load the text of a long message, which arrives as a file."""
     data = download(event, MAX_TEXT_CHARS * 4)
     return None if data is None else data.decode("utf-8", errors="replace")
 
@@ -94,7 +96,7 @@ def handle(event, board):
         file_id, name = info.get("id"), info.get("name")
         if not isinstance(file_id, str) or not ID_RE.match(file_id) or not isinstance(name, str):
             return
-        # Files arrive in pieces (ntfy.sh's free limit is 2 MB per file); join them when complete.
+        # Files arrive in pieces of at most 2 MB; join them when complete.
         part, parts = meta.get("part", 0), meta.get("parts", 1)
         max_parts = MAX_FILE_BYTES // CHUNK_BYTES + 1
         if not (isinstance(part, int) and isinstance(parts, int) and 0 <= part < parts <= max_parts):
@@ -144,31 +146,49 @@ def handle(event, board):
     board.submit(conv, msg, rev, text, model, edit=(kind == "edit"), files=files)
 
 
+ID_FORMAT = re.compile(r"\d{13}[a-z]{7}")   # the server's message ids
+ACTIVE_SECONDS = 600                        # check every 2 s for 10 minutes after a message, then every 5 s
+
+
 def listen(board):
-    print(f"Listening on {SERVER}/{TOPIC} · up to {MAX_PARALLEL} chats answered at once", flush=True)
+    """Check for new messages every few seconds. A short check costs almost nothing on the server,
+    while a connection held open all day would keep it running, and billed, the whole time."""
+    print(f"Checking {SERVER} for messages · up to {MAX_PARALLEL} chats answered at once", flush=True)
+    last_id = STATE_FILE.read_text().strip() if STATE_FILE.exists() else ""
+    if not ID_FORMAT.fullmatch(last_id):    # first start, or an id from the old ntfy setup: only new messages
+        last_id = str(int(time.time()))
+    connected, last_message = None, 0.0
     while True:
-        last_id = STATE_FILE.read_text().strip() if STATE_FILE.exists() else ""
-        url = f"{SERVER}/{TOPIC}/json" + (f"?since={last_id}" if last_id else "")
         try:
-            with urllib.request.urlopen(url, timeout=90, context=SSL_CTX) as resp:
-                for line in resp:
-                    event = json.loads(line)
-                    if event.get("event") == "open":
-                        emit("connected")
-                    if event.get("event") != "message":
-                        continue  # keepalive / open events
-                    try:
-                        handle(event, board)
-                    except (OSError, ValueError) as error:
-                        emit("error", {"text": f"Could not read a message: {error}"})
-                    STATE_FILE.write_text(event["id"])
+            request = urllib.request.Request(f"{SERVER}/{TOPIC}/json?poll=1&since={last_id}", headers=AUTH)
+            with urllib.request.urlopen(request, timeout=30, context=SSL_CTX) as resp:
+                lines = resp.read().splitlines()
+            if connected is not True:
+                emit("connected")
+                connected = True
+            for line in lines:
+                if not line.strip():
+                    continue
+                event = json.loads(line)
+                if event.get("event") != "message":
+                    continue
+                last_message = time.monotonic()
+                try:
+                    handle(event, board)
+                except (OSError, ValueError) as error:
+                    emit("error", {"text": f"Could not read a message: {error}"})
+                last_id = event["id"]
+                STATE_FILE.write_text(last_id)
         except KeyboardInterrupt:
             raise
         except Exception as error:  # network trouble: keep retrying
-            emit("reconnecting")
+            if connected is not False:
+                emit("reconnecting")
+                connected = False
             if not PANEL:
-                print(f"Connection issue ({error}); retrying in 5s…", flush=True)
-            time.sleep(5)
+                print(f"Connection issue ({error}); retrying…", flush=True)
+            time.sleep(3)
+        time.sleep(2 if time.monotonic() - last_message < ACTIVE_SECONDS else 5)
 
 
 def self_test(question):

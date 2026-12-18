@@ -38,6 +38,7 @@ FIRST-TIME SETUP (once)
            python3 -m venv .answer-venv
            .answer-venv/bin/pip install -r requirements-sandbox.txt
        The first start also creates board_local.json with a new random topic.
+       Then set up the board's message server once: see relay/DEPLOY.txt.
     1. Install LibreOffice, so Claude sees PowerPoint/Word pages as they really look:
            brew install --cask libreoffice
     2. Confirm Claude answers:
@@ -66,7 +67,10 @@ HOW ANSWERS ARE MADE
 FILES
     index.template.html     The chat page (and the inbox at ?inbox), without the topic
     index.html              The page to give senders: the template with your topic filled in
-    board_local.json        Your private settings: the ntfy topic. Keep it secret, never commit it
+    board_local.json        Your private settings: the topic, the server address and this Mac's
+                            server key. Keep it secret, never commit it
+    relay/                  The board's message server on Google Cloud (Cloud Run, Firestore,
+                            Cloud Storage). Setup and costs: relay/DEPLOY.txt
     task_board.py           The desktop panel (open_task_board.command starts it)
     receiver.py             The backend: receives messages, runs Claude, sends answers
     board_engine.py         Keeps the chats and runs one Claude process per chat
@@ -93,13 +97,14 @@ RUN WITHOUT THE PANEL
     python3 ~/Downloads/task_board/receiver.py      (or double-click start_receiver.command)
     Stop with Ctrl + C.
 
-NTFY.SH FREE LIMITS (per network address, i.e. per sender's internet connection)
-    - 2 MB per file: larger files are split into 1.9 MB pieces automatically and
-      joined again on arrival, so files up to 10 MB work.
-    - 20 MB of files stored at once (each kept 3 hours), and 250 messages per day.
-      Every message, every file piece and every answer counts. Your Mac sends all
-      answers, so heavy use of the board can reach your Mac's daily 250.
-    When a limit is reached, the page shows the reason next to "Not sent".
+MESSAGE SERVER (relay/, on Google Cloud's free tier)
+    Messages travel through the board's own server, not a public service.
+    - Files are split into 1.9 MB pieces and joined again on arrival, so files up
+      to 10 MB work.
+    - Pages check for answers every 3 seconds while they wait, and this Mac checks
+      for questions every 2-5 seconds. Short checks keep the server within the free tier.
+    - Messages and files are deleted from the server after 7 days.
+    When something is refused, the page shows the reason next to "Not sent".
 
 PRIVACY NOTES
     Claude never receives anything from the page directly. receiver.py decides what
@@ -117,11 +122,14 @@ PRIVACY NOTES
       compressed parts of a PDF can't be reached.
     - conversations/prompt_logs/ shows exactly what Claude received for each answer.
       Turn it off with TASK_BOARD_PROMPT_LOG=0. Each log is deleted with its chat.
-    Messages and answers travel through ntfy.sh. Anyone who knows the topic name
-    (in board_local.json and the built index.html) can send messages, and anyone who knows a chat's id can read its
-    answers. ntfy.sh keeps messages for about 12 hours.
-    The board never records IP addresses or device details. ntfy.sh itself sees the
-    IP address of each browser that connects to it.
-    Long messages, answers and attached files travel as ntfy attachments, which
-    anyone with the (random) link can download until they expire after about 3 hours.
+    Messages and answers travel through the board's own server (relay/), in your
+    Google Cloud project. No third party stores them.
+    - Anyone who knows the topic name (in the built index.html) can send messages.
+    - Only this Mac can read the questions: it holds the server key, which the
+      index.html given to senders never contains. The inbox page, served on this
+      Mac only, gets the key too.
+    - A sender's page can read only its own chats' answers: each chat has a random id.
+    - The server deletes messages and files after 7 days. Its request log (kept 30
+      days in your project) includes the IP address of each browser that connects.
+      The board itself never records IP addresses or device details.
     The backend keeps attached and returned files on this Mac until the chat is deleted.

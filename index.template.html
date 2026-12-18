@@ -180,12 +180,12 @@
 // This is a template: board_config.py fills in the real topic from board_local.json
 // and writes index.html, which is the page to give to senders.
 const TOPIC = "__BOARD_TOPIC__";
-const SERVER = "https://ntfy.sh";     // answers are read straight from ntfy.sh
-const RELAY = "__BOARD_RELAY__";      // messages are sent through our relay: ntfy.sh blocks web pages from sending
+const SERVER = "__BOARD_SERVER__";   // the board's own message server (relay/: Firestore + Cloud Storage)
+const BOARD_KEY = "";                // filled in only on the owner's inbox page, served by the Mac
 const MODEL = "opus";               // every chat is answered by Opus 5.5
 const replyTopic = conv => `${TOPIC}-c-${conv}`;  // each chat's answers arrive on its own topic
 const ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
-const INLINE_LIMIT = 3800;          // ntfy refuses plain messages over 4096 bytes
+const INLINE_LIMIT = 3800;          // the server takes plain messages up to 4096 bytes
 const encoder = new TextEncoder();
 
 const isInbox = new URLSearchParams(location.search).has("inbox");
@@ -207,30 +207,60 @@ function newId() {
 const asciiJson = obj => JSON.stringify(obj).replace(/[\u007f-￿]/g,
   c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 
-// Turn a refused ntfy request into a short reason people can act on.
-async function ntfyError(res) {
+// Turn a refused request into a short reason people can act on.
+async function serverError(res) {
   let detail = "";
   try { detail = (await res.json()).error || ""; } catch {}
-  const hint = res.status === 429 ? "too many messages from this network, wait a few minutes"
-    : res.status === 413 ? "this internet connection used its free 20 MB of uploads per 3 hours; try again later or from another network"
-    : res.status === 507 || /quota|limit/i.test(detail) ? "the relay's upload limit for this network was reached"
+  const hint = res.status === 413 ? "too large"
+    : res.status === 403 ? "this page may be out of date; ask for the current one"
+    : res.status === 429 ? "too many messages at once, wait a minute"
     : "";
   return new Error(`HTTP ${res.status}${detail ? ": " + detail : ""}${hint ? " (" + hint + ")" : ""}`);
 }
 const sendReason = error => error instanceof TypeError
-  ? "could not reach the message relay (blocked by this network or browser?)" : String(error.message || error).slice(0, 200);
+  ? "could not reach the board's server (blocked by this network or browser?)" : String(error.message || error).slice(0, 200);
 
-// Send meta + text as one ntfy message. Long text goes as an attached file.
+// Send meta + text as one message. Long text goes as an attached file.
 async function publish(topic, meta, text) {
   const body = JSON.stringify(text == null ? meta : { ...meta, text });
   const res = encoder.encode(body).length <= INLINE_LIMIT
-    ? await fetch(RELAY, { method: "POST", body: JSON.stringify({ topic, message: body }) })
-    : await fetch(`${RELAY}/${topic}`, { method: "PUT", body: text,
+    ? await fetch(SERVER, { method: "POST", body: JSON.stringify({ topic, message: body }) })
+    : await fetch(`${SERVER}/${topic}`, { method: "PUT", body: text,
         headers: { "Filename": "message.txt", "X-Message": asciiJson(meta) } });
-  if (!res.ok) throw await ntfyError(res);
+  if (!res.ok) throw await serverError(res);
 }
 
-// Read the meta (and text) of an ntfy event sent by publish() or the backend.
+// Checks the server for new messages every few seconds, in place of a live connection:
+// a connection held open would keep the server running, and billed, the whole time a page is open.
+// Works like EventSource: onmessage gets { data: one message as JSON }; onopen and onerror report the connection.
+class PollSource {
+  constructor(topics, since, everyMs, key = "") {
+    Object.assign(this, { topics, since: String(since), everyMs, key, closed: false, timer: null,
+                          onmessage: null, onopen: null, onerror: null });
+    setTimeout(() => this.check(), 0);
+  }
+  async check() {
+    if (this.closed) return;
+    try {
+      const res = await fetch(`${SERVER}/${this.topics}/json?poll=1&since=${encodeURIComponent(this.since)}`,
+                              { cache: "no-store", headers: this.key ? { "X-Board-Key": this.key } : {} });
+      if (!res.ok) throw new Error(res.status);
+      const lines = (await res.text()).split("\n").filter(line => line.trim());
+      if (this.onopen) this.onopen();
+      for (const line of lines) {
+        if (this.closed) return;
+        try { const id = JSON.parse(line).id; if (id) this.since = id; } catch { continue; }
+        if (this.onmessage) this.onmessage({ data: line });
+      }
+    } catch {
+      if (this.onerror) this.onerror();
+    }
+    if (!this.closed) this.timer = setTimeout(() => this.check(), document.hidden ? this.everyMs * 3 : this.everyMs);
+  }
+  close() { this.closed = true; clearTimeout(this.timer); }
+}
+
+// Read the meta (and text) of a message sent by publish() or the backend.
 async function readEvent(event) {
   let meta;
   try { meta = JSON.parse(event.message); } catch { return null; }
@@ -240,7 +270,7 @@ async function readEvent(event) {
     try {
       const url = new URL(event.attachment.url);
       if (url.origin !== SERVER || !url.pathname.startsWith("/file/")) throw new Error("bad url");
-      const response = await fetch(url, { redirect: "error" });
+      const response = await fetch(url, { redirect: "error", headers: BOARD_KEY ? { "X-Board-Key": BOARD_KEY } : {} });
       if (!response.ok) throw new Error(response.status);
       meta.text = await response.text();
     } catch {
@@ -260,19 +290,19 @@ const MAX_FILES = 10;
 const fileExt = name => (name.includes(".") ? name.split(".").pop() : "").toLowerCase();
 const sizeLabel = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
 
-// Upload one file to ntfy as an attachment. The real name travels in the metadata,
+// Upload one file as an attachment. The real name travels in the metadata,
 // since HTTP headers can't carry Japanese or Chinese file names.
-// ntfy.sh's free service takes at most 2 MB per file, so files travel in pieces.
+// The server takes at most 2 MB per request, so files travel in pieces.
 const CHUNK_BYTES = 1900000;
 async function uploadFile(conv, file, blob) {
   const parts = Math.max(1, Math.ceil(blob.size / CHUNK_BYTES));
   for (let part = 0; part < parts; part++) {
     const meta = { v: 2, type: "file", conv, part, parts,
                    file: { id: file.id, name: file.name, size: file.size, type: file.type } };
-    const res = await fetch(`${RELAY}/${TOPIC}`, { method: "PUT",
+    const res = await fetch(`${SERVER}/${TOPIC}`, { method: "PUT",
       body: blob.slice(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES),
       headers: { "Filename": `part${part}.bin`, "X-Message": asciiJson(meta) } });
-    if (!res.ok) throw await ntfyError(res);
+    if (!res.ok) throw await serverError(res);
   }
 }
 
@@ -320,7 +350,7 @@ function fileChip(file, onRemove) {
   return chip;
 }
 
-// Files Claude sends back are kept in this browser's database (ntfy deletes them after ~3 hours).
+// Files Claude sends back are kept in this browser's database (the server deletes them after 7 days).
 const fileDb = (() => {
   let opening = null;
   const open = () => opening || (opening = new Promise((resolve, reject) => {
@@ -405,7 +435,7 @@ if (!isInbox) {
   const PREFIX = "tb2:" + TOPIC + ":chat:";   // one localStorage entry per chat
   const NAME_KEY = "name:" + TOPIC;
   const TYPING_MAX_MS = 15 * 60 * 1000;       // after this, offer "Retry" instead of dots
-  const SUBSCRIBE_MAX_MS = 13 * 60 * 60 * 1000; // ntfy keeps messages about 12 hours
+  const SUBSCRIBE_MAX_MS = 3 * 24 * 60 * 60 * 1000; // stop waiting for an answer after 3 days
 
   const thread = document.getElementById("thread");
   const input = document.getElementById("msg");
@@ -762,7 +792,7 @@ if (!isInbox) {
     if (source) { source.close(); source = null; }
     if (!topics.length) return;
     const since = Math.floor(Math.min(...waiting.map(x => x.since)) / 1000) - 120;
-    source = new EventSource(`${SERVER}/${key}/sse?since=${since}`);
+    source = new PollSource(key, since, 3000);
     source.onmessage = async ({ data }) => {
       let event;
       try { event = JSON.parse(data); } catch { return; }
@@ -906,7 +936,7 @@ if (isInbox) {
   const openedAt = Math.floor(Date.now() / 1000);
   document.title = "Inbox";
 
-  // Keep a local copy, since the public ntfy server only caches ~12 hours.
+  // Keep a local copy, since the server deletes messages after 7 days.
   // { seen: [event ids], convs: { id: { id, name, last, deleted, turns: [{ msg, rev, text, time, answer, answerRev }] } } }
   const saved = store.get(STORE_KEY, { seen: [], convs: {} });
   const seen = new Set(saved.seen);
@@ -977,7 +1007,7 @@ if (isInbox) {
     if (key === answersKey) return;
     answersKey = key;
     if (answers) answers.close();
-    answers = ids.length ? new EventSource(`${SERVER}/${key}/sse?since=all`) : null;
+    answers = ids.length ? new PollSource(key, "all", 20000, BOARD_KEY) : null;
     if (answers) answers.onmessage = e => handle(e, onAnswer);
   }
 
@@ -990,7 +1020,7 @@ if (isInbox) {
   }
 
   render(); watchAnswers();
-  const es = new EventSource(`${SERVER}/${TOPIC}/sse?since=all`);
+  const es = new PollSource(TOPIC, "all", 10000, BOARD_KEY);
   es.onopen = () => conn.textContent = "● Live";
   es.onerror = () => conn.textContent = "Reconnecting…";
   es.onmessage = e => handle(e, onQuestion);
