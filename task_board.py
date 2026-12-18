@@ -144,12 +144,15 @@ class TaskBoard:
                 self.activity.set("Claude can run code to edit and return files." if data.get("enabled") else
                                   "Code running is off until the sandbox test passes "
                                   "(python3 receiver.py --sandbox-test). Text files can still be returned.")
+            elif event == "awake" and data is not None:
+                self.connection.set(self.connection.get().split(" · ")[0] +
+                                    (" · keeping the Mac awake" if data.get("enabled") else " · Mac may sleep"))
             elif event == "answered":
                 self.activity.set("Answer sent to the chat page.")
             elif event == "error" and data:
                 self.activity.set(f"Problem: {data.get('text', '')}"[:300])
             elif event == "connected":
-                self.connection.set("Receiver connected")
+                self.connection.set("Receiver connected · keeping the Mac awake")
             elif event == "reconnecting":
                 self.connection.set("Receiver reconnecting…")
             elif event == "receiver-exited":

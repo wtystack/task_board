@@ -263,6 +263,20 @@ Then reply "done"."""
     sys.exit(1)
 
 
+def keep_awake():
+    """Stop the Mac from going to sleep while the board runs (the screen may still turn off).
+    A sleeping Mac can't collect messages, so senders would wait until it happens to wake.
+    caffeinate ends by itself when this process ends, and normal sleep returns."""
+    import os
+    import subprocess
+    try:
+        subprocess.Popen(["/usr/bin/caffeinate", "-i", "-s", "-w", str(os.getpid())],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        emit("awake", {"enabled": True})
+    except OSError:
+        emit("awake", {"enabled": False})
+
+
 def main():
     if "--sandbox-test" in sys.argv:
         sandbox_test()
@@ -273,6 +287,7 @@ def main():
     from board_engine import Board
     build_page()
     board = Board(notify=emit)
+    keep_awake()
 
     def stop(*_):
         board.shutdown()
