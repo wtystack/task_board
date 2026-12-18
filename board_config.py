@@ -76,13 +76,14 @@ MAX_PARALLEL = max(1, int(os.environ.get("TASK_BOARD_MAX_PARALLEL", "6")))
 ANSWER_TIMEOUT = int(os.environ.get("TASK_BOARD_ANSWER_TIMEOUT", str(15 * 60)))  # seconds
 MAX_CONTEXT_CHARS = 150_000  # oldest turns are left out of Claude's context beyond this
 MAX_TEXT_CHARS = 20_000      # longest message accepted from a page
-MAX_FILE_BYTES = 10 * 1024 * 1024  # largest attachment
-# ntfy.sh's free service takes files of at most 2 MB (and 20 MB stored per network at once),
-# so files travel in pieces of this size and are joined again on arrival.
-CHUNK_BYTES = 1_900_000
+MAX_FILE_BYTES = 24 * 1024 * 1024  # largest attachment
+# Files travel as one piece of up to 24 MB (the ntfy.sh plan takes 25 MB per file);
+# pieces from older pages are joined again on arrival.
+CHUNK_BYTES = 24 * 1024 * 1024    # one piece per file: one message each
+MAX_PARTS = 20                    # older pages send files in 1.9 MB pieces
 MAX_FILES_PER_MESSAGE = 10
 MAX_RETURN_FILES = 5                  # files Claude may send back with one answer
-MAX_RETURN_BYTES = 10 * 1024 * 1024   # sent in CHUNK_BYTES pieces
+MAX_RETURN_BYTES = 24 * 1024 * 1024   # sent in CHUNK_BYTES pieces
 
 MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
 DEFAULT_MODEL = "opus"
@@ -121,7 +122,7 @@ original when asked to change the file.
 
 To send files back to the user (for example an edited PDF, Word file or spreadsheet), \
 save them in the outbox folder named in the request; everything there is delivered \
-with your reply, up to 5 files of 10 MB each. Put only the finished files the user asked \
+with your reply, up to 5 files of 24 MB each. Put only the finished files the user asked \
 for in the outbox (for example the .pptx or .pdf itself), never scripts, drafts or other \
 working files: keep those in your working folder outside the outbox. If the user asks \
 for a document, slides or a spreadsheet, deliver that file, not code that makes it. Give \

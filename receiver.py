@@ -17,7 +17,7 @@ import urllib.request
 from datetime import datetime
 
 from privacy import redact_text
-from board_config import (CHUNK_BYTES, DEFAULT_MODEL, FILES_DIR, ID_RE, LEGACY_MODEL_TAGS, MAX_FILE_BYTES,
+from board_config import (CHUNK_BYTES, MAX_PARTS, DEFAULT_MODEL, FILES_DIR, ID_RE, LEGACY_MODEL_TAGS, MAX_FILE_BYTES,
                           MAX_FILES_PER_MESSAGE, MAX_PARALLEL, MAX_TEXT_CHARS, MODELS, SERVER, SSL_CTX,
                           STATE_FILE, TOPIC)
 
@@ -94,9 +94,9 @@ def handle(event, board):
         file_id, name = info.get("id"), info.get("name")
         if not isinstance(file_id, str) or not ID_RE.match(file_id) or not isinstance(name, str):
             return
-        # Files arrive in pieces (ntfy.sh's free limit is 2 MB per file); join them when complete.
+        # A file arrives in one piece, or in several from older pages; join them when complete.
         part, parts = meta.get("part", 0), meta.get("parts", 1)
-        max_parts = MAX_FILE_BYTES // CHUNK_BYTES + 1
+        max_parts = MAX_PARTS
         if not (isinstance(part, int) and isinstance(parts, int) and 0 <= part < parts <= max_parts):
             return
         data = download(event, CHUNK_BYTES)
@@ -116,8 +116,8 @@ def handle(event, board):
             board.add_file_error(conv, file_id, name[:200], "the file arrived incomplete; please send it again")
             return
         if len(whole) > MAX_FILE_BYTES:
-            emit("error", {"text": f"File not saved: {name[:100]} is larger than 10 MB"})
-            board.add_file_error(conv, file_id, name[:200], "the file is larger than 10 MB")
+            emit("error", {"text": f"File not saved: {name[:100]} is larger than {MAX_FILE_BYTES // 1048576} MB"})
+            board.add_file_error(conv, file_id, name[:200], f"the file is larger than {MAX_FILE_BYTES // 1048576} MB")
             return
         try:
             board.add_file(conv, file_id, name[:200], whole)

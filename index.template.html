@@ -255,15 +255,15 @@ async function readEvent(event) {
 const FILE_EXT = ("png jpg jpeg gif webp pdf docx pptx xlsx doc ppt xls rtf odt ods odp txt md markdown csv tsv json xml html htm css js ts jsx tsx " +
   "py java c cc cpp h hpp cs go rs rb php swift kt sh sql yaml yml toml ini cfg log tex r m ipynb").split(" ");
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_BYTES = 24 * 1024 * 1024;
 const MAX_FILES = 10;
 const fileExt = name => (name.includes(".") ? name.split(".").pop() : "").toLowerCase();
 const sizeLabel = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
 
 // Upload one file to ntfy as an attachment. The real name travels in the metadata,
 // since HTTP headers can't carry Japanese or Chinese file names.
-// ntfy.sh's free service takes at most 2 MB per file, so files travel in pieces.
-const CHUNK_BYTES = 1900000;
+// Each file travels as one piece of up to 24 MB.
+const CHUNK_BYTES = 24 * 1024 * 1024;   // one piece per file: one message each
 async function uploadFile(conv, file, blob) {
   const parts = Math.max(1, Math.ceil(blob.size / CHUNK_BYTES));
   for (let part = 0; part < parts; part++) {

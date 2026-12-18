@@ -18,7 +18,7 @@ if not re.fullmatch(r"[A-Za-z0-9_-]{8,40}", TOPIC):
 # Our ntfy.sh account's access token. Signed-in requests count against our account's
 # daily quota instead of the Cloud Run IP's, which other Google Cloud customers share.
 TOKEN = os.environ.get("NTFY_TOKEN", "").strip()
-MAX_BODY = 2 * 1024 * 1024          # file pieces are 1.9 MB; ntfy.sh takes at most 2 MB
+MAX_BODY = 25 * 1024 * 1024                 # files of up to 24 MB, sent in one piece
 PASS_HEADERS = ("Filename", "X-Message")
 CORS = {"Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "POST, PUT, OPTIONS",

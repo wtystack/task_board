@@ -47,7 +47,7 @@ def publish_with_retry(topic: str, meta: dict, text=None, attempts: int = 4) -> 
 
 
 def publish_file(topic: str, meta: dict, path) -> None:
-    """Send a file Claude made, in pieces small enough for ntfy.sh's free limit.
+    """Send a file Claude made: one piece of up to 24 MB.
     Its real name travels in the metadata (headers are ASCII only)."""
     data = path.read_bytes()
     pieces = [data[i:i + CHUNK_BYTES] for i in range(0, len(data), CHUNK_BYTES)] or [b""]
