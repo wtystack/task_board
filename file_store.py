@@ -146,9 +146,48 @@ def convert(path: Path, target_ext: str, profile: Path):
         return made[0].read_bytes() if made else None
 
 
+# Windows fonts for Chinese and Japanese that Macs don't have. Without them LibreOffice falls back
+# to fonts that have no Chinese or Japanese characters, and the PDF loses the text. The PDF is
+# rendered from a copy that uses the Mac's own fonts instead (the stored original is unchanged).
+MAC_FONT = {
+    "PingFang SC": ["微软雅黑", "Microsoft YaHei", "Microsoft YaHei UI", "宋体", "SimSun", "新宋体", "NSimSun",
+                    "黑体", "SimHei", "等线", "DengXian", "等线 Light", "DengXian Light", "楷体", "KaiTi",
+                    "楷体_GB2312", "KaiTi_GB2312", "仿宋", "FangSong", "仿宋_GB2312", "FangSong_GB2312",
+                    "华文细黑", "STXihei", "华文宋体", "STSong", "华文楷体", "STKaiti", "华文仿宋", "STFangsong",
+                    "方正书宋简体", "方正黑体简体", "思源黑体", "Source Han Sans SC", "Noto Sans SC", "Noto Serif SC"],
+    "PingFang TC": ["微軟正黑體", "Microsoft JhengHei", "Microsoft JhengHei UI", "新細明體", "PMingLiU",
+                    "細明體", "MingLiU", "標楷體", "DFKai-SB"],
+    "Hiragino Sans": ["MS Mincho", "ＭＳ 明朝", "MS PMincho", "ＭＳ Ｐ明朝", "MS Gothic", "ＭＳ ゴシック",
+                      "MS PGothic", "ＭＳ Ｐゴシック", "MS UI Gothic", "Meiryo", "メイリオ", "Meiryo UI",
+                      "Yu Gothic", "游ゴシック", "Yu Gothic UI", "Yu Mincho", "游明朝"],
+}
+_FONT_SWAP = {f'"{old}"'.encode(): f'"{new}"'.encode() for new, olds in MAC_FONT.items() for old in olds}
+
+
+def with_mac_fonts(data: bytes) -> bytes:
+    """A copy of a Word/PowerPoint/Excel file whose Windows CJK fonts are swapped for Mac fonts."""
+    source = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for info in source.infolist():
+            content = source.read(info.filename)
+            if info.filename.endswith(".xml") and info.filename.startswith(("word/", "ppt/", "xl/")):
+                for old, new in _FONT_SWAP.items():
+                    if old in content:
+                        content = content.replace(old, new)
+            target.writestr(info, content)
+    return out.getvalue()
+
+
 def to_pdf(path: Path, profile: Path):
     """Render an Office file to PDF with LibreOffice, so Claude sees slides and pages as they look."""
-    data = convert(path, "pdf", profile)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / path.name
+            copy.write_bytes(with_mac_fonts(path.read_bytes()))
+            data = convert(copy, "pdf", profile)
+    except (OSError, zipfile.BadZipFile):
+        data = convert(path, "pdf", profile)
     if data is None:
         return None
     target = path.with_name(path.name + ".pdf")
@@ -165,7 +204,7 @@ def _write(path: Path, data: bytes):
 
 def store(folder: Path, file_id: str, name: str, data: bytes, profile: Path) -> dict:
     """Save one attachment. Returns the stored file names inside folder:
-    {"stored": the file itself, "pdf": picture version of an Office file, "text": text fallback}."""
+    {"stored": the file itself, "text": text of an Office file, "pdf": picture version of an Office file}."""
     ext = extension(name)
     if ext not in ALLOWED_EXT:
         raise ValueError(f"file type .{ext or '?'} is not supported")
@@ -192,12 +231,13 @@ def store(folder: Path, file_id: str, name: str, data: bytes, profile: Path) -> 
         except (zipfile.BadZipFile, KeyError, ValueError) as error:
             raise ValueError(f"could not read {name}: {error}") from error
         _write(folder / stored, data)
+        # The text version always exists: Claude can read the words even if the PDF comes out wrong
+        # or code running is off. The PDF shows layout and pictures.
+        _write(folder / (stored + ".txt"), text.encode("utf-8"))
+        result["text"] = stored + ".txt"
         pdf = to_pdf(folder / stored, profile)
         if pdf:
             result["pdf"] = pdf
-        else:
-            _write(folder / (stored + ".txt"), text.encode("utf-8"))
-            result["text"] = stored + ".txt"
     else:
         _write(folder / stored, strip_metadata(data, ext))   # GPS location, camera model, author names
     return result
