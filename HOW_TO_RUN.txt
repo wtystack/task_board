@@ -12,13 +12,13 @@ WHAT IT DOES
       new answer replaces the old one. Messages after the edited one are removed,
       as in other AI chat apps.
     - Files can be attached with 📎, by dragging them onto the chat, or by pasting an
-      image. Up to 10 files per message, 10 MB each. Supported: images (PNG, JPG, GIF,
+      image. Up to 10 files per message, 24 MB each. Supported: images (PNG, JPG, GIF,
       WebP), PDF, Word, PowerPoint, Excel (.docx .pptx .xlsx, and older .doc .ppt .xls,
       converted automatically; edited files come back in the new format), and text or code files
       (txt, md, csv, json, py, ...). Claude can refer back to them later in the same chat.
     - Claude can send files back (for example an edited PDF, Word file or spreadsheet):
       they appear under its answer with a download button and stay saved in the
-      sender's browser. Up to 5 files of 10 MB per answer.
+      sender's browser. Up to 5 files of 24 MB per answer.
     - Chats are saved in the sender's browser. "✕" deletes a chat from their device
       and from this Mac.
 
@@ -99,8 +99,7 @@ RUN WITHOUT THE PANEL
 
 MESSAGE SERVER (relay/, on Google Cloud's free tier)
     Messages travel through the board's own server, not a public service.
-    - Files are split into 1.9 MB pieces and joined again on arrival, so files up
-      to 10 MB work.
+    - Files of up to 24 MB travel in one piece.
     - Pages check for answers every 3 seconds while they wait, and this Mac checks
       for questions every 2-5 seconds. Short checks keep the server within the free tier.
     - Messages and files are deleted from the server after 7 days.

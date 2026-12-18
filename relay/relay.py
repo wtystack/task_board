@@ -39,7 +39,7 @@ if not re.fullmatch(r"[A-Za-z0-9_-]{8,40}", TOPIC) or len(BOARD_KEY) < 24:
 REPLY_RE = re.compile(re.escape(TOPIC) + r"-c-[A-Za-z0-9_-]{8,40}")
 LEGACY_REPLY = TOPIC + "-replies"           # answers to copies of the old single-chat page
 KEEP_SECONDS = 7 * 24 * 3600
-MAX_BODY = 2 * 1024 * 1024                  # the page and the Mac send files in 1.9 MB pieces
+MAX_BODY = 25 * 1024 * 1024                 # files of up to 24 MB, sent in one piece
 MAX_MESSAGE = 4096                          # the same limit ntfy has; longer text goes as a file
 MAX_TOPICS = 40
 CACHE_SECONDS = 60
