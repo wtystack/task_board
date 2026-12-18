@@ -147,9 +147,17 @@ class TaskBoard:
                     text += f" · {waiting} waiting for a free slot"
                 self.work.set(text if answering or waiting else "Idle · all chats answered.")
             elif event == "code" and data is not None:
-                self.activity.set("Claude can run code to edit and return files." if data.get("enabled") else
-                                  "Code running is off until the sandbox test passes "
-                                  "(python3 receiver.py --sandbox-test). Text files can still be returned.")
+                if data.get("enabled"):
+                    self.activity.set("Claude can run code to edit and return files.")
+                elif data.get("checking"):
+                    self.activity.set("Claude Code was updated: checking the code sandbox (a few minutes). "
+                                      "Until then Claude reads files but doesn't run code.")
+                elif data.get("failed"):
+                    self.activity.set("Code running is off: the sandbox test failed for this Claude Code version. "
+                                      "Run python3 receiver.py --sandbox-test to see why.")
+                else:
+                    self.activity.set("Code running is off until the sandbox test passes "
+                                      "(python3 receiver.py --sandbox-test). Text files can still be returned.")
             elif event == "awake" and data is not None:
                 self.connection.set(self.connection.get().split(" · ")[0] +
                                     (" · keeping the Mac awake" if data.get("enabled") else " · Mac may sleep"))

@@ -20,6 +20,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -116,6 +117,9 @@ def claude_version() -> str:
                               timeout=30).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+SANDBOX_RECHECK_SECONDS = 30 * 60   # how often the board looks for a Claude Code update
 
 
 def sandbox_verified() -> bool:
@@ -246,8 +250,50 @@ class Board:
         CONV_DIR.mkdir(exist_ok=True)
         os.chmod(CONV_DIR, 0o700)
         ensure_helpers()
-        self.code_enabled = sandbox_verified()
-        notify("code", {"enabled": self.code_enabled})
+        self.code_enabled = None
+        self._version = ("", 0.0)   # installed Claude Code version, and when it was last looked up
+        self._tested = set()        # versions the automatic sandbox test already ran for
+        self._refresh_code()
+        threading.Thread(target=self._watch_sandbox, daemon=True).start()
+
+    # ---------- code running ----------
+    def _claude_version(self):
+        version, when = self._version
+        if not version or time.monotonic() - when > 60:
+            version = claude_version()
+            self._version = (version, time.monotonic())
+        return version
+
+    def _refresh_code(self, force_notice=False):
+        """Code running is on only while the installed Claude Code is the version that passed the
+        sandbox test. Checked before every answer, so a new version is never trusted untested."""
+        version = self._claude_version()
+        try:
+            verified = SANDBOX_MARK.read_text(encoding="utf-8").strip()
+        except OSError:
+            verified = ""
+        enabled = bool(version) and version == verified
+        if enabled != self.code_enabled or force_notice:
+            self.code_enabled = enabled
+            self.notify("code", {"enabled": enabled})
+        return enabled
+
+    def _watch_sandbox(self):
+        """After a Claude Code update, run the sandbox test once for the new version, in the
+        background. Code running comes back on by itself if every check passes."""
+        while True:
+            version = self._claude_version()
+            if not self._refresh_code() and version and version not in self._tested:
+                self._tested.add(version)
+                self.notify("code", {"enabled": False, "checking": True})
+                try:
+                    subprocess.run([sys.executable, str(BASE_DIR / "receiver.py"), "--sandbox-test"],
+                                   cwd=BASE_DIR, capture_output=True, timeout=20 * 60)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                if not self._refresh_code(force_notice=True):
+                    self.notify("code", {"enabled": False, "failed": True})
+            time.sleep(SANDBOX_RECHECK_SECONDS)
 
     # ---------- storage ----------
     def _path(self, conv):
@@ -432,7 +478,7 @@ class Board:
                 outbox = folder / "outbox" / f"{turn['id']}-v{turn['rev']}"
                 job = {"msg": turn["id"], "rev": turn["rev"], "proc": None, "cancelled": False,
                        "started": False, "model": turn.get("model", "opus"),
-                       "workdir": folder, "outbox": outbox, "code": self.code_enabled}
+                       "workdir": folder, "outbox": outbox, "code": self._refresh_code()}
                 return job, build_prompt(turns, data.get("files", {}), folder, outbox)
         return None, None
 
