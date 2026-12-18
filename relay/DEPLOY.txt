@@ -1,0 +1,32 @@
+MESSAGE RELAY: DEPLOY (about $0/month at our usage, within Cloud Run's free tier)
+
+Why: ntfy.sh blocks messages sent by web pages since Dec 16, 2026
+(https://blog.ntfy.sh/2026/12/16/abuse-cross-site-publishing/) and recommends
+publishing from a backend. The board page now sends through this relay. It accepts
+only this board's topic. Answers are still read straight from ntfy.sh.
+
+Run these in Terminal (use the personal Google account that owns the project):
+
+  ACCOUNT=you@example.com          # the Google account that owns the project
+  PROJECT=your-project-id          # a project under that account, with billing on
+  gcloud auth login $ACCOUNT       # skip if already logged in with it
+  gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
+      --account $ACCOUNT --project $PROJECT
+  cd ~/Downloads/task_board/relay
+  gcloud run deploy board-relay --source . --region asia-northeast1 \
+      --allow-unauthenticated --min-instances 0 --max-instances 2 --memory 256Mi \
+      --set-env-vars BOARD_TOPIC=$(python3 -c 'import json;print(json.load(open("../board_local.json"))["topic"])') \
+      --account $ACCOUNT --project $PROJECT
+
+Then point the board at the relay (use the URL the deploy printed):
+
+  RELAY_URL=https://board-relay-xxxxx.a.run.app
+  python3 - "$RELAY_URL" <<'PY'
+import json, sys
+p = "/Users/wutianyu/Downloads/task_board/board_local.json"
+d = json.load(open(p)); d["relay"] = sys.argv[1].rstrip("/"); json.dump(d, open(p, "w"), indent=2)
+PY
+  curl -s "$RELAY_URL/health"      # should print {"healthy":true}
+
+Restart the board (open_task_board.command). It rebuilds index.html with the relay
+address. Give people the new index.html: old copies still can't send.

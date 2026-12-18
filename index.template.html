@@ -180,7 +180,8 @@
 // This is a template: board_config.py fills in the real topic from board_local.json
 // and writes index.html, which is the page to give to senders.
 const TOPIC = "__BOARD_TOPIC__";
-const SERVER = "https://ntfy.sh";
+const SERVER = "https://ntfy.sh";     // answers are read straight from ntfy.sh
+const RELAY = "__BOARD_RELAY__";      // messages are sent through our relay: ntfy.sh blocks web pages from sending
 const MODEL = "opus";               // every chat is answered by Opus 5.5
 const replyTopic = conv => `${TOPIC}-c-${conv}`;  // each chat's answers arrive on its own topic
 const ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
@@ -217,14 +218,14 @@ async function ntfyError(res) {
   return new Error(`HTTP ${res.status}${detail ? ": " + detail : ""}${hint ? " (" + hint + ")" : ""}`);
 }
 const sendReason = error => error instanceof TypeError
-  ? "could not reach ntfy.sh (blocked by this network or browser?)" : String(error.message || error).slice(0, 200);
+  ? "could not reach the message relay (blocked by this network or browser?)" : String(error.message || error).slice(0, 200);
 
 // Send meta + text as one ntfy message. Long text goes as an attached file.
 async function publish(topic, meta, text) {
   const body = JSON.stringify(text == null ? meta : { ...meta, text });
   const res = encoder.encode(body).length <= INLINE_LIMIT
-    ? await fetch(SERVER, { method: "POST", body: JSON.stringify({ topic, message: body }) })
-    : await fetch(`${SERVER}/${topic}`, { method: "PUT", body: text,
+    ? await fetch(RELAY, { method: "POST", body: JSON.stringify({ topic, message: body }) })
+    : await fetch(`${RELAY}/${topic}`, { method: "PUT", body: text,
         headers: { "Filename": "message.txt", "X-Message": asciiJson(meta) } });
   if (!res.ok) throw await ntfyError(res);
 }
@@ -268,7 +269,7 @@ async function uploadFile(conv, file, blob) {
   for (let part = 0; part < parts; part++) {
     const meta = { v: 2, type: "file", conv, part, parts,
                    file: { id: file.id, name: file.name, size: file.size, type: file.type } };
-    const res = await fetch(`${SERVER}/${TOPIC}`, { method: "PUT",
+    const res = await fetch(`${RELAY}/${TOPIC}`, { method: "PUT",
       body: blob.slice(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES),
       headers: { "Filename": `part${part}.bin`, "X-Message": asciiJson(meta) } });
     if (!res.ok) throw await ntfyError(res);

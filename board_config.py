@@ -31,12 +31,30 @@ def _local_topic() -> str:
 
 TOPIC = _local_topic()
 SERVER = "https://ntfy.sh"
+
+
+def _local_relay() -> str:
+    """Where the page sends messages. ntfy.sh blocks messages sent by web pages since
+    Dec 16, 2026, so they go through our relay (relay/), set as "relay" in board_local.json.
+    Reading answers still goes straight to ntfy.sh."""
+    try:
+        relay = json.loads(LOCAL_FILE.read_text(encoding="utf-8")).get("relay") or SERVER
+    except (OSError, ValueError, AttributeError):
+        relay = SERVER
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]+)?", str(relay).rstrip("/")) \
+            and not re.fullmatch(r"http://(localhost|127\.0\.0\.1):[0-9]+", str(relay).rstrip("/")):
+        raise SystemExit(f"{LOCAL_FILE.name}: relay must be an https:// address with no path")
+    return str(relay).rstrip("/")
+
+
+RELAY = _local_relay()
 LEGACY_REPLY_TOPIC = TOPIC + "-replies"  # used by copies of the old single-chat page
 
 
 def build_page() -> Path:
     """Write index.html from the template with this board's topic (only when it changed)."""
-    page = PAGE_TEMPLATE.read_text(encoding="utf-8").replace("__BOARD_TOPIC__", TOPIC)
+    page = (PAGE_TEMPLATE.read_text(encoding="utf-8").replace("__BOARD_TOPIC__", TOPIC)
+            .replace("__BOARD_RELAY__", RELAY))
     try:
         if PAGE.read_text(encoding="utf-8") == page:
             return PAGE

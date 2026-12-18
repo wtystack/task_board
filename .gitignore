@@ -20,3 +20,6 @@ __pycache__/
 
 # Claude Code settings from the old FakeChat setup
 .claude/
+
+# GCP project ID used by the relay deploy
+relay/.project
